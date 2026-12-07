@@ -1,0 +1,376 @@
+import { resolutionSize, type ClientConfig, type HostActions } from "../shared";
+import type { createResolution } from "./resolution";
+import type { createRtc, StreamSample } from "./webrtc-hook";
+import { overlayStyle } from "./overlay-style";
+import { createVideoFilter, qualityDefaults, type QualityKey } from "./video-filter";
+
+type ConfigPatch = Partial<ClientConfig>;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function label(text: string, id: string) {
+  const node = el("label", text);
+  node.htmlFor = id;
+  return node;
+}
+
+function button(id: string, text: string, handle: () => void) {
+  const node = el("button", text);
+  node.type = "button";
+  node.id = id;
+  node.addEventListener("click", event => { if (event.isTrusted) handle(); });
+  return node;
+}
+
+function metric(value: number | null, digits = 0) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
+}
+
+/**
+ * Mount the closed, click-through client overlay in the game document. The caller supplies
+ * the initial config, its RTC watcher and narrow host actions. Returned toggles handle host
+ * shortcuts and update() accepts committed settings from the main process.
+ */
+export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof createRtc>, actions: Pick<HostActions, "save" | "reload">,
+  panelVisibility: (open: boolean) => void, resolution: ReturnType<typeof createResolution>) {
+  const host = el("div");
+  host.id = "endfield-client-overlay";
+  host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;margin:0!important;" +
+    "padding:0!important;border:0!important;width:auto!important;height:auto!important;max-width:none!important;" +
+    "max-height:none!important;background:transparent!important;pointer-events:none!important;z-index:2147483647!important";
+  host.style.setProperty("display", "none", "important");
+  const shadow = host.attachShadow({ mode: "closed" });
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(overlayStyle);
+  shadow.adoptedStyleSheets = [sheet];
+  const hud = el("div");
+  hud.id = "hud";
+  hud.hidden = true;
+  const panel = el("dialog");
+  panel.id = "panel";
+  panel.hidden = true;
+  panel.tabIndex = -1;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-labelledby", "settings-title");
+  shadow.append(hud, panel);
+  let previousFocus: HTMLElement | null = null;
+  function visibility(raise = false) {
+    const visible = !hud.hidden || !panel.hidden;
+    host.style.setProperty("display", visible ? "block" : "none", "important");
+    // Game popovers and native fullscreen can both outrank the largest CSS z-index.
+    if (host.isConnected && visible) {
+      host.popover = "manual";
+      if (raise && host.matches(":popover-open")) host.hidePopover();
+      if (!host.matches(":popover-open")) host.showPopover();
+    } else if (host.hasAttribute("popover")) {
+      if (host.matches(":popover-open")) host.hidePopover();
+      host.removeAttribute("popover");
+    }
+  }
+  document.addEventListener("fullscreenchange", () => visibility(true));
+  let mountedRoot: HTMLElement | null = null;
+  const rootChildren = new MutationObserver(mount);
+  function mount() {
+    const root = document.documentElement;
+    if (!root) return;
+    if (root !== mountedRoot) {
+      mountedRoot = root;
+      rootChildren.disconnect();
+      rootChildren.observe(root, { childList: true });
+    }
+    if (host.parentNode !== root) {
+      root.append(host);
+      visibility();
+    }
+  }
+  new MutationObserver(mount).observe(document, { childList: true });
+  mount();
+
+  function renderHud(sample: StreamSample | null) {
+    hud.replaceChildren();
+    function field(text: string, level?: string) {
+      const node = el("span", text);
+      if (level) node.className = level;
+      hud.append(node);
+    }
+    if (!sample) { field("等待视频流…"); return; }
+    field(sample.codec || "—");
+    const decoder = sample.decoder;
+    const soft = sample.hardware === false;
+    const state = soft ? "SW 软解" : sample.hardware === true ? "HW 硬解" : "硬解未知";
+    field(decoder ? state + " · " + decoder : state, soft ? "warn" : undefined);
+    field("实收 " + metric(sample.width) + "×" + metric(sample.height) + " @ " + metric(sample.fps) + "fps");
+    field(metric(sample.mbps, 1) + " Mbps");
+    field("RTT " + metric(sample.rttMs) + "ms");
+    const decode = sample.decodeMs ?? 0;
+    field("解码 " + metric(sample.decodeMs, 1) + "ms", decode > 16.7 ? "bad" : decode > 10 ? "warn" : undefined);
+    field("缓冲 " + metric(sample.bufferMs, 1) + "ms");
+    field("丢包 " + metric(sample.lossPct, 1) + "%");
+  }
+  function setHud(visible: boolean) {
+    if (hud.hidden === !visible) return;
+    hud.hidden = !visible;
+    if (!hud.hidden) renderHud(null);
+    visibility();
+    rtc.watch(hud.hidden ? null : renderHud);
+  }
+
+  const title = el("h2", "客户端设置");
+  title.id = "settings-title";
+  const close = button("close", "×", togglePanel);
+  close.setAttribute("aria-label", "关闭设置 (F12)");
+  const header = el("header");
+  header.append(title, close);
+  panel.append(header);
+  function section(text: string, action?: HTMLButtonElement) {
+    const area = el("section");
+    const bar = el("div");
+    bar.className = "bar";
+    bar.append(el("h3", text));
+    if (action) bar.append(action);
+    area.append(bar);
+    panel.append(area);
+    return area;
+  }
+  const notice = el("p");
+  notice.id = "notice";
+  notice.setAttribute("role", "status");
+
+  // Keep cheap slider feedback local while serializing and coalescing disk writes.
+  // A late save response must never move a slider back under the user's pointer.
+  const filterStatus = el("p");
+  filterStatus.id = "filter-status";
+  const applyQuality = createVideoFilter(text => { filterStatus.textContent = text; });
+  let saved = config;
+  let inflight: ConfigPatch = {};
+  let pending: ConfigPatch = {};
+  let saving: Promise<boolean> | null = null;
+  function effective(): ClientConfig { return { ...saved, ...inflight, ...pending }; }
+  function sync() {
+    const next = effective();
+    for (const [key, input, output] of sliders) {
+      input.value = String(next[key]);
+      output.value = next[key] + "%";
+    }
+    for (const [value, control] of codecButtons) control.setAttribute("aria-pressed", String(value === next.codec));
+    if (displayedResolution !== next.resolution) {
+      displayedResolution = next.resolution;
+      const size = resolutionSize(next.resolution);
+      widthInput.value = size ? String(size.width) : "";
+      heightInput.value = size ? String(size.height) : "";
+      for (const [value, control] of sizeButtons) control.setAttribute("aria-pressed", String(value === next.resolution));
+    }
+    latency.checked = next.lowLatency;
+    hudSetting.checked = next.showHud;
+    setHud(next.showHud);
+    takeover.checked = next.fullscreenTakeover;
+    if (shadow.activeElement !== target) target.value = next.targetUrl;
+    applyQuality(next);
+  }
+  async function drain() {
+    let ok = true;
+    while (Object.keys(pending).length) {
+      inflight = pending;
+      pending = {};
+      try {
+        saved = await actions.save(inflight);
+      } catch (error) {
+        ok = false;
+        notice.textContent = "保存失败 · " + (error instanceof Error ? error.message : String(error));
+      }
+      inflight = {};
+      sync();
+    }
+    return ok;
+  }
+  function persist(patch: ConfigPatch) {
+    Object.assign(pending, patch);
+    sync();
+    if (!saving) saving = drain().finally(() => { saving = null; });
+    return saving;
+  }
+  const reset = button("reset", "恢复默认画质", () => { void persist(qualityDefaults); });
+  const picture = section("画面", reset);
+  const sliders: Array<[QualityKey, HTMLInputElement, HTMLOutputElement]> = [];
+  const qualityNames: Array<[QualityKey, string]> = [
+    ["sharpen", "锐化"], ["contrast", "对比度"], ["saturation", "饱和度"], ["brightness", "亮度"],
+  ];
+  for (const [key, name] of qualityNames) {
+    const row = el("div");
+    row.className = "slider";
+    const input = el("input");
+    input.type = "range";
+    input.id = key;
+    input.min = key === "sharpen" ? "0" : "50";
+    input.max = key === "sharpen" ? "100" : "150";
+    const output = el("output");
+    output.htmlFor.add(key);
+    input.addEventListener("input", event => {
+      if (event.isTrusted) void persist({ [key]: input.valueAsNumber });
+    });
+    sliders.push([key, input, output]);
+    row.append(label(name, key), input, output);
+    picture.append(row);
+  }
+  picture.append(filterStatus);
+
+  const stream = section("串流与窗口");
+  function row(text: string, control: HTMLElement) {
+    const wrap = el("div");
+    wrap.className = "row";
+    wrap.append(label(text, control.id), control);
+    stream.append(wrap);
+  }
+  const codec = el("div");
+  codec.id = "codec";
+  codec.setAttribute("role", "group");
+  codec.setAttribute("aria-label", "优先编码");
+  const codecButtons = new Map<ClientConfig["codec"], HTMLButtonElement>();
+  const choices: Array<[ClientConfig["codec"], string]> = [
+    ["auto", "Auto"], ["AV1", "AV1"], ["H265", "H.265"], ["H264", "H.264"], ["VP9", "VP9"],
+  ];
+  for (const [value, text] of choices) {
+    const option = button("codec-" + value, text, () => {
+      if (effective().codec === value) return;
+      notice.textContent = "编码偏好将在下次协商时生效，可立即重连。";
+      void persist({ codec: value });
+    });
+    codecButtons.set(value, option);
+    codec.append(option);
+  }
+  row("优先编码", codec);
+  const codecStatus = el("p");
+  codecStatus.id = "codec-status";
+  function showCodecs() {
+    const { local, offered } = rtc.codecStatus();
+    for (const [value, control] of codecButtons) {
+      control.disabled = value !== "auto" && local.length > 0 && !local.includes(value);
+      control.title = control.disabled ? "本机未报告此编码的接收能力" : "";
+    }
+    codecStatus.textContent = offered.length ? "本次远端提供：" + offered.join("、") : "等待远端视频协商。";
+    if (offered.length === 1) codecStatus.textContent += "。本局只能接收此编码。";
+  }
+  stream.append(codecStatus, button("apply-codec", "按此偏好重新连接", () => {
+    void (async () => {
+      if (saving && !await saving) return;
+      await actions.reload(true);
+    })().catch(() => { notice.textContent = "重连失败，可按 Ctrl+F5 重试。"; });
+  }));
+  function checkbox(key: "lowLatency" | "fullscreenTakeover" | "showHud", name: string) {
+    const input = el("input");
+    input.type = "checkbox";
+    input.id = key;
+    input.addEventListener("change", event => {
+      if (event.isTrusted) void persist({ [key]: input.checked });
+    });
+    row(name, input);
+    return input;
+  }
+  const latency = checkbox("lowLatency", "极速零缓冲");
+  const hudSetting = checkbox("showHud", "显示性能 HUD");
+  const takeover = checkbox("fullscreenTakeover", "窗口接管全屏");
+  const dimensions = section("请求串流分辨率");
+  const presets = el("div");
+  presets.id = "resolution-presets";
+  const sizeButtons = new Map<string, HTMLButtonElement>();
+  let displayedResolution = "";
+  for (const [value, name] of [["auto", "自动"], ["1280x720", "720p"], ["1920x1080", "1080p"],
+      ["2560x1440", "1440p"], ["3840x2160", "4K"]] as const) {
+    const control = button("size-" + value, name, () => {
+      displayedResolution = "";
+      void persist({ resolution: value });
+    });
+    sizeButtons.set(value, control);
+    presets.append(control);
+  }
+  function pixels(name: string) {
+    const input = el("input");
+    input.type = "number";
+    input.placeholder = name;
+    input.setAttribute("aria-label", name + "（像素）");
+    input.min = "1"; input.max = "8192"; input.step = "1"; input.required = true;
+    return input;
+  }
+  const widthInput = pixels("宽度"), heightInput = pixels("高度");
+  const custom = el("div");
+  custom.className = "dimensions";
+  custom.append(widthInput, el("span", "×"), heightInput, button("apply-size", "应用", () => {
+    if (!widthInput.reportValidity() || !heightInput.reportValidity()) return;
+    const value = widthInput.valueAsNumber + "x" + heightInput.valueAsNumber;
+    if (resolutionSize(value)) void persist({ resolution: value });
+  }));
+  const sizeStatus = el("p");
+  sizeStatus.id = "resolution-status";
+  sizeStatus.setAttribute("role", "status");
+  dimensions.append(presets, custom, sizeStatus);
+  const endpoint = section("游戏入口");
+  const target = el("input");
+  target.id = "targetUrl";
+  target.type = "url";
+  target.required = true;
+  target.maxLength = 4096;
+  target.spellcheck = false;
+  target.setAttribute("aria-label", "目标 URL");
+  target.addEventListener("input", () => target.setCustomValidity(""));
+  function commitUrl() {
+    const url = target.value.trim();
+    target.setCustomValidity("");
+    if (url && target.validity.valid) {
+      const parsed = URL.parse(url);
+      if (parsed?.protocol !== "https:" || parsed.username || parsed.password)
+        target.setCustomValidity("请输入不含账号或密码的 HTTPS 游戏地址。");
+    }
+    if (!target.reportValidity()) return Promise.resolve(false);
+    if (effective().targetUrl !== url) return persist({ targetUrl: url });
+    return saving ?? Promise.resolve(true);
+  }
+  target.addEventListener("change", event => { if (event.isTrusted) void commitUrl(); });
+  async function reload() {
+    try {
+      if (await commitUrl()) await actions.reload();
+    } catch (error) {
+      notice.textContent = "重载失败 · " + (error instanceof Error ? error.message : String(error));
+    }
+  }
+  const address = el("div");
+  address.className = "endpoint";
+  address.append(target, button("reload", "重载", () => { void reload(); }));
+  endpoint.append(address);
+  panel.append(notice);
+  function togglePanel() {
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      panelVisibility(true);
+      showCodecs();
+      rtc.onNegotiation(showCodecs);
+      resolution.watch(text => { sizeStatus.textContent = text; });
+      visibility(true);
+      // Only a new modal can receive input above a page's existing modal dialog.
+      // In ordinary gameplay the surrounding overlay stays click-through.
+      if (document.querySelector("dialog:modal")) panel.showModal();
+      else panel.show();
+      panel.focus({ preventScroll: true });
+    } else {
+      panel.close();
+      rtc.onNegotiation(null);
+      resolution.watch(null);
+      panelVisibility(false);
+      visibility();
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    }
+  }
+  // Keep the panel toggle and pointer-lock guard in sync when Chromium handles Escape.
+  panel.addEventListener("cancel", event => event.preventDefault());
+  for (const name of ["keydown", "keyup", "keypress", "pointerdown", "pointerup", "click", "input", "change", "wheel"]) {
+    panel.addEventListener(name, event => {
+      if (!(event instanceof KeyboardEvent && event.key === "Escape")) event.stopPropagation();
+    });
+  }
+  sync();
+  return { togglePanel, update(next: ClientConfig) { saved = next; sync(); } };
+}

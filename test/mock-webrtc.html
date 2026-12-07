@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>本地 WebRTC 回环 · 云终末地</title>
+  <script>
+    // 模拟在首个业务脚本中缓存 Web API 的网页，由后续协商验证文档级注入时机。
+    const EarlyPeer = window.RTCPeerConnection;
+    const earlyFullscreen = Element.prototype.requestFullscreen;
+    // 仅在独立测试文档中模拟缺少此 API 的浏览器，真实 offer、answer 和解码仍由 WebRTC 完成。
+    if (new URLSearchParams(location.search).has('noCodecApi')) {
+      Object.defineProperty(RTCRtpTransceiver.prototype, 'setCodecPreferences', {
+        configurable: true, writable: true, value: undefined
+      });
+    }
+    const mock = window.mock = {
+      id: crypto.randomUUID(), phase: '启动中', error: '', statsCalls: 0, keys: [], mouse: [],
+      fullscreenEvents: 0, sdp: '', receiver: null, peers: []
+    };
+  </script>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; background: #101518; color: #e2e9ea; }
+    body { max-width: 1060px; margin: auto; padding: 32px clamp(16px, 4vw, 64px); }
+    h1 { font-size: clamp(22px, 3vw, 34px); margin: 0; letter-spacing: -.03em; }
+    h2 { font-size: 14px; font-weight: 550; margin: 0 0 8px; color: #c2d0d2; }
+    #phase { color: #a6decb; margin: 6px 0 24px; }
+    .streams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 16px; }
+    canvas, video { width: 100%; display: block; aspect-ratio: 16/9; background: #000; border-radius: 8px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 12px; }
+    button { font: inherit; color: inherit; background: #263337; border: 1px solid #425356; border-radius: 5px; padding: 6px 13px; cursor: pointer; }
+    button:hover, button:focus-visible { background: #34484a; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #182125; padding: 12px; border-radius: 6px; min-height: 5em; }
+  </style>
+</head>
+<body>
+  <h1>本地 WebRTC 回环</h1>
+  <p id="phase" role="status">正在建立连接…</p>
+  <main class="streams">
+    <section><h2>发送画面 · Canvas</h2><canvas width="640" height="360"></canvas></section>
+    <section><h2>接收画面 · WebRTC</h2><video autoplay muted playsinline></video></section>
+  </main>
+  <div class="controls">
+    <button id="full">请求全屏</button><button id="lock">锁定鼠标</button><button id="keys">检测按键事件</button>
+  </div>
+  <p>F12 打开设置，可调整画质或开启「显示性能 HUD」。Ctrl + Shift + Q 释放鼠标并退出全屏。</p>
+  <pre id="log" aria-label="状态日志"></pre>
+  <script>
+    const canvas = document.querySelector('canvas');
+    const video = document.querySelector('video');
+    const logEl = document.querySelector('#log');
+    const context = canvas.getContext('2d', {alpha: false});
+    let tick, source, paint;
+    const entries = [];
+    function log(message) {
+      entries.unshift(new Date().toLocaleTimeString() + '  ' + message);
+      entries.splice(14);
+      logEl.textContent = entries.join('\n');
+    }
+    function phase(message) {
+      mock.phase = message;
+      document.querySelector('#phase').textContent = message;
+      log(message);
+    }
+    function draw(time) {
+      tick = (tick || 0) + 1;
+      context.fillStyle = '#10272c';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = '#61c8a6';
+      const offset = Math.floor(time / 5) % 128;
+      for (let x = offset - 128; x < 640; x += 128) context.fillRect(x, 0, 36, 210);
+      context.fillStyle = '#e3faf5';
+      context.font = 'bold 28px monospace';
+      context.fillText('FRAME ' + tick, 24, 272);
+      context.font = '18px monospace';
+      context.fillText(new Date().toISOString(), 24, 314);
+      paint = requestAnimationFrame(draw);
+    }
+    function makePeer() {
+      const pc = new EarlyPeer({iceServers: []});
+      mock.peers.push(pc);
+      const readStats = pc.getStats.bind(pc);
+      pc.getStats = (...args) => {
+        mock.statsCalls++;
+        return readStats(...args);
+      };
+      return {pc, readStats};
+    }
+    // 等待本端所有 host candidates 写入 SDP，避免网络时序影响回环自测。
+    async function gather(pc, description) {
+      await pc.setLocalDescription(description);
+      if (pc.iceGatheringState !== 'complete') {
+        await new Promise((resolve, reject) => {
+          const cleanup = () => pc.removeEventListener('icegatheringstatechange', changed);
+          const timeout = setTimeout(() => { cleanup(); reject(Error('ICE gathering timeout')); }, 12000);
+          function changed() {
+            if (pc.iceGatheringState === 'complete') {
+              clearTimeout(timeout); cleanup(); resolve();
+            }
+          }
+          pc.addEventListener('icegatheringstatechange', changed);
+          changed();
+        });
+      }
+      return pc.localDescription;
+    }
+    async function start() {
+      draw(performance.now());
+      source = canvas.captureStream(30);
+      const sender = makePeer(), recipient = makePeer();
+      mock.staticOk = sender.pc instanceof EarlyPeer && typeof EarlyPeer.generateCertificate === 'function';
+      recipient.pc.addEventListener('track', event => {
+        mock.receiver = event.receiver;
+        video.srcObject = new MediaStream([event.track]);
+        video.play().catch(error => log(error.message));
+      });
+      mock.received = async () => {
+        // 使用单独保存的读方法，此处的断言不计作客户端的 HUD 轮询。
+        const reports = await recipient.readStats();
+        const inbound = Array.from(reports.values()).find(report => report.type === 'inbound-rtp' && report.kind === 'video');
+        if (!inbound) return null;
+        return {
+          codec: reports.get(inbound.codecId)?.mimeType, frames: inbound.framesDecoded,
+          width: inbound.frameWidth, height: inbound.frameHeight,
+          decoder: inbound.decoderImplementation, efficient: inbound.powerEfficientDecoder
+        };
+      };
+      sender.pc.addTransceiver(source.getVideoTracks()[0], {direction: 'sendonly', streams: [source]});
+      await recipient.pc.setRemoteDescription(await gather(sender.pc, await sender.pc.createOffer()));
+      await sender.pc.setRemoteDescription(await gather(recipient.pc, await recipient.pc.createAnswer()));
+      mock.sdp = recipient.pc.localDescription.sdp;
+      phase('已协商 · 等待解码画面');
+    }
+    video.addEventListener('playing', () => phase('视频回环播放中'));
+    // 记录实际投递到游戏视频元素的事件，不在 document 捕获后冒充目标收到了输入。
+    for (const type of ['pointermove', 'mousemove', 'mousedown', 'mouseup', 'wheel']) {
+      video.addEventListener(type, event => {
+        if (!event.isTrusted) return;
+        mock.mouse.push({type, x: event.movementX, y: event.movementY, button: event.button, buttons: event.buttons, wheel: event.deltaY});
+        if (mock.mouse.length > 80) mock.mouse.shift();
+        if (type === 'wheel' && document.pointerLockElement === video) event.preventDefault();
+      }, {passive: false});
+    }
+    for (const type of ['keydown', 'keyup']) {
+      addEventListener(type, event => {
+        mock.keys.push({key: event.key, type, repeat: event.repeat, trusted: event.isTrusted});
+        if (mock.keys.length > 50) mock.keys.shift();
+        log(type + ' ' + event.key + (event.repeat ? '（重复）' : ''));
+      });
+    }
+    document.addEventListener('fullscreenchange', () => {
+      mock.fullscreenEvents++;
+      log(document.fullscreenElement ? '进入全屏' : '退出全屏');
+    });
+    document.addEventListener('pointerlockchange', () => log(document.pointerLockElement ? '鼠标已锁定' : '鼠标已释放'));
+    document.querySelector('#full').onclick = async () => {
+      try { await earlyFullscreen.call(video); }
+      catch (error) { log(error.message); }
+    };
+    document.querySelector('#lock').onclick = async () => {
+      try { await video.requestPointerLock(); }
+      catch (error) { log(error.message); }
+    };
+    document.querySelector('#keys').onclick = () => log('请按键，观察 keydown / keyup');
+    addEventListener('pagehide', () => {
+      cancelAnimationFrame(paint);
+      for (const pc of mock.peers) pc.close();
+      for (const track of source?.getTracks() || []) track.stop();
+    }, {once: true});
+    start().catch(error => { mock.error = error.stack || String(error); phase('回环失败 · ' + error.message); });
+  </script>
+</body>
+</html>

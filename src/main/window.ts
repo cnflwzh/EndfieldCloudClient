@@ -1,0 +1,205 @@
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { join } from 'node:path'
+import type { Command } from '../shared'
+import type { ConfigStore } from './config'
+import { configureSession, guardNavigation, isClientPage, PARTITION } from './session'
+import { attachPointerInput } from './pointer-input'
+import { attachDecoderProbe } from './decoder-probe'
+
+function shortcut(input: Electron.Input) {
+  const key = input.key.toLowerCase()
+  if (input.meta || key === 'escape') return
+  if (input.control && input.shift && !input.alt) {
+    return ({ g: 'gpu', w: 'webrtc-internals', q: 'release' } as const)[key as 'g' | 'w' | 'q']
+  }
+  if (input.shift) return
+  if (input.control && !input.alt) {
+    if (key === 'f5') return 'hard-reload'
+  }
+  if (input.alt && !input.control && key === 'enter') return 'fullscreen'
+  if (!input.alt && !input.control && key === 'f12') return 'panel'
+}
+
+/** Creates the game host and installs IPC before loading its initial URL. */
+export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
+  let activeTarget = store.get().targetUrl
+  const activeConfig = () => ({ ...store.get(), targetUrl: activeTarget })
+  configureSession(activeConfig, fixtureUrl)
+  const win = new BrowserWindow({
+    width: 1280, height: 760, minWidth: 640, minHeight: 400, title: '云·终末地',
+    icon: join(app.getAppPath(), 'assets', 'cloud-icon.png'),
+    autoHideMenuBar: true, backgroundColor: '#000000', show: false, fullscreen: store.get().fullscreen,
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'), partition: PARTITION,
+      backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false,
+      webSecurity: true, webviewTag: false
+    }
+  })
+  const wc = win.webContents
+  win.on('page-title-updated', event => event.preventDefault())
+  win.setMenu(null)
+  guardNavigation(win, activeConfig, fixtureUrl)
+  win.once('ready-to-show', () => win.show())
+  const permitted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
+    !win.isDestroyed() && event.sender === wc && event.senderFrame === wc.mainFrame &&
+    isClientPage(event.senderFrame.url, activeConfig(), fixtureUrl)
+  const authorize = (event: IpcMainInvokeEvent) => {
+    if (!permitted(event)) throw Error('此页面没有游戏客户端权限')
+  }
+  const bootstrap = (event: IpcMainEvent) => {
+    event.returnValue = permitted(event) ? { ...store.get(), fullscreen: win.isFullScreen() } : null
+  }
+  const releasePointer = attachPointerInput(win, authorize, () => store.get().fullscreenTakeover)
+  attachDecoderProbe(win, authorize)
+  const send = (command: Command) => wc.send('game:command', command)
+  // A shortcut can arrive between documents, before the new preload can receive IPC.
+  // Remember toggle parity so two presses during one navigation cancel each other.
+  let pendingPanel = false
+  let controlsReady = false
+  wc.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) controlsReady = false
+  })
+  function enableControls() {
+    controlsReady = isClientPage(wc.getURL(), activeConfig(), fixtureUrl)
+    if (controlsReady && pendingPanel) send('panel')
+    pendingPanel = false
+  }
+  wc.on('dom-ready', enableControls)
+  // Includes aborted navigation where the old, already mounted page remains.
+  wc.on('did-stop-loading', enableControls)
+
+  let closeTimer: NodeJS.Timeout | undefined
+  let hardReloading = false
+  win.on('close', () => {
+    // Give responsive pages time for unload cleanup. A stalled renderer must
+    // still let the user exit via the native title bar.
+    closeTimer ??= setTimeout(() => { if (!win.isDestroyed()) win.destroy() }, 3000).unref()
+  })
+  wc.on('will-prevent-unload', event => {
+    // Electron uses preventDefault here to accept the user's unload request.
+    if (closeTimer || hardReloading) event.preventDefault()
+  })
+  wc.on('did-navigate', () => { hardReloading = false })
+  wc.on('did-stop-loading', () => { hardReloading = false })
+  const load = () => {
+    activeTarget = store.get().targetUrl
+    return win.loadURL(fixtureUrl ?? activeTarget)
+  }
+  // macOS completes fullscreen asynchronously. Resolve the page's promise on the native event.
+  let transitions = Promise.resolve(false)
+  let onTransition: ((state: boolean) => void) | undefined
+  function setFullscreen(enabled: boolean) {
+    transitions = transitions.catch(() => false).then(() => {
+      if (win.isDestroyed()) throw Error('窗口已关闭')
+      if (win.isFullScreen() === enabled) return enabled
+      return new Promise<boolean>((resolve, reject) => {
+        const finish = (state: boolean) => {
+          clearTimeout(timeout)
+          onTransition = undefined
+          if (win.isDestroyed() || state !== enabled) reject(Error('宿主全屏切换未完成'))
+          else resolve(enabled)
+        }
+        const timeout = setTimeout(() => finish(!win.isDestroyed() && win.isFullScreen()), 3000)
+        onTransition = state => { if (state === enabled) finish(state) }
+        win.setFullScreen(enabled)
+      })
+    })
+    return transitions
+  }
+  function changedFullscreen(enabled: boolean) {
+    if (win.isDestroyed()) return
+    wc.send('game:host-fullscreen', enabled)
+    onTransition?.(enabled)
+    try { store.setFullscreen(enabled) } catch (error) { console.error('无法保存窗口状态', error) }
+  }
+  win.on('enter-full-screen', () => changedFullscreen(true))
+  win.on('leave-full-screen', () => changedFullscreen(false))
+  ipcMain.on('game:bootstrap', bootstrap)
+  ipcMain.handle('game:fullscreen', (event, enabled) => {
+    authorize(event)
+    if (!store.get().fullscreenTakeover || typeof enabled !== 'boolean') throw Error('全屏请求无效')
+    return setFullscreen(enabled)
+  })
+  ipcMain.handle('game:save', (event, patch) => {
+    authorize(event)
+    const next = store.save(patch)
+    if (!next.fullscreenTakeover) releasePointer()
+    wc.send('game:config', next)
+    return next
+  })
+  ipcMain.handle('game:reload', (event, currentPage) => {
+    authorize(event)
+    // Acknowledge the IPC before replacing its originating document.
+    setImmediate(() => {
+      if (win.isDestroyed()) return
+      hardReloading = true
+      if (currentPage === true) wc.reloadIgnoringCache()
+      else void load().catch(reportLoadFailure)
+    })
+  })
+  function reportLoadFailure(error: Error & { code?: string }) {
+    if (win.isDestroyed() || error.code === 'ERR_ABORTED') return
+    console.error('加载游戏失败', error.message)
+    void dialog.showMessageBox(win, {
+      type: 'error', message: '游戏网页加载失败', detail: error.message,
+      buttons: ['重试', '关闭提示'], defaultId: 0, cancelId: 1
+    }).then(({ response }) => {
+      if (response === 0 && !win.isDestroyed()) void load().catch(reportLoadFailure)
+    })
+  }
+  const diagnostics = new Map<string, BrowserWindow>()
+  function openDiagnostic(name: 'gpu' | 'webrtc-internals') {
+    const existing = diagnostics.get(name)
+    if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return }
+    const diagnostic = new BrowserWindow({
+      width: 1050, height: 740, title: name, autoHideMenuBar: true,
+      webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false }
+    })
+    diagnostic.setMenu(null)
+    diagnostic.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    diagnostic.webContents.on('will-navigate', event => event.preventDefault())
+    diagnostics.set(name, diagnostic)
+    diagnostic.once('closed', () => diagnostics.delete(name))
+    void diagnostic.loadURL('chrome://' + name + '/').catch(error => console.error('诊断页加载失败', error))
+  }
+  // Pair each consumed keydown with its keyup, even if Ctrl is released first.
+  const heldShortcuts = new Set<string>()
+  win.on('blur', () => heldShortcuts.clear())
+  wc.on('before-input-event', (event, input) => {
+    if (!win.isFocused() || input.key === 'Escape') return
+    if (input.type === 'keyUp') {
+      if (heldShortcuts.delete(input.code)) event.preventDefault()
+      return
+    }
+    if (input.type !== 'keyDown') return
+    if (input.isAutoRepeat) {
+      if (heldShortcuts.has(input.code)) event.preventDefault()
+      return
+    }
+    // A lost keyup must not suppress the next physical press, including bare game F-keys.
+    heldShortcuts.delete(input.code)
+    const action = shortcut(input)
+    if (!action) return
+    heldShortcuts.add(input.code)
+    event.preventDefault()
+    if (action === 'fullscreen') void setFullscreen(!win.isFullScreen()).catch(console.error)
+    else if (action === 'hard-reload') {
+      hardReloading = true
+      wc.reloadIgnoringCache()
+    }
+    else if (action === 'gpu' || action === 'webrtc-internals') openDiagnostic(action)
+    else if (action === 'release') {
+      releasePointer()
+      send('release')
+      void setFullscreen(false).catch(console.error)
+    } else if (controlsReady) send(action)
+    else pendingPanel = !pendingPanel
+  })
+  win.on('closed', () => {
+    clearTimeout(closeTimer)
+    ipcMain.removeListener('game:bootstrap', bootstrap)
+    for (const channel of ['game:save', 'game:reload', 'game:fullscreen']) ipcMain.removeHandler(channel)
+    for (const diagnostic of diagnostics.values()) if (!diagnostic.isDestroyed()) diagnostic.close()
+  })
+  return { win, load, reportLoadFailure }
+}
