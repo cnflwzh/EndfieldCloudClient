@@ -43,16 +43,20 @@ export function openConfig(directory: string, smoke: boolean) {
   mkdirSync(directory, { recursive: true })
   const file = join(directory, 'config.json')
   let value = { ...defaults, ...(smoke ? { codec: 'VP9' as const } : {}) }
-  function write(next: ClientConfig) {
+  let shortcutsSeen = false
+  function write(next: ClientConfig, seen = shortcutsSeen) {
     const temporary = file + '.tmp'
-    writeFileSync(temporary, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 })
+    writeFileSync(temporary, JSON.stringify({ ...next, shortcutsSeen: seen }, null, 2) + '\n', { mode: 0o600 })
     renameSync(temporary, file)
     value = next
+    shortcutsSeen = seen
     return value
   }
   if (existsSync(file)) {
     try {
-      value = { ...value, ...checkedPatch(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), true) }
+      const stored = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+      value = { ...value, ...checkedPatch(stored, true) }
+      shortcutsSeen = stored.shortcutsSeen === true
     } catch (error) {
       const backup = file + '.invalid-' + Date.now()
       copyFileSync(file, backup)
@@ -62,6 +66,8 @@ export function openConfig(directory: string, smoke: boolean) {
   } else write(value)
   return {
     get: () => value,
+    hasSeenShortcuts: () => shortcutsSeen,
+    markShortcutsSeen: () => write(value, true),
     save: (patch: unknown) => write({ ...value, ...checkedPatch(patch, false) }),
     setFullscreen: (fullscreen: boolean) => value.fullscreen === fullscreen ? value : write({ ...value, fullscreen })
   }

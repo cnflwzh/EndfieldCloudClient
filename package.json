@@ -1,7 +1,7 @@
 {
   "name": "endfield-cloud-client",
   "productName": "云·终末地",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "《云·终末地》桌面串流客户端",
   "author": "Endfield Cloud Client contributors",
@@ -42,12 +42,14 @@
     ],
     "asar": true,
     "win": {
+      "executableName": "EndfieldCloudClient",
       "icon": "assets/cloud-icon.png",
       "target": [
         "nsis"
       ]
     },
     "nsis": {
+      "shortcutName": "云·终末地",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "installerLanguages": ["zh_CN"],

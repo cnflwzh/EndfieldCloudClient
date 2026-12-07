@@ -4,7 +4,7 @@
 
 ## 启动与打包
 
-Windows 安装包为 `release/1.0.3/云·终末地 安装程序 1.0.3.exe`。阅读并接受第三方客户端免责声明后，可以浏览或输入安装位置。免安装版可直接运行 `release/1.0.3/win-unpacked/云·终末地.exe`，请保留整个目录。更新前先结束本局并退出旧版。新旧版本共用登录分区、配置目录与单实例锁。
+Windows 安装包为 `release/1.0.4/云·终末地 安装程序 1.0.4.exe`。阅读并接受第三方客户端免责声明后，可以浏览或输入安装位置。免安装版可直接运行 `release/1.0.4/win-unpacked/EndfieldCloudClient.exe`，请保留整个目录。更新前先结束本局并退出旧版。新旧版本共用登录分区、配置目录与单实例锁。
 
 应用图标使用官网为 Windows 和 macOS 提供的 1024 像素原图。[官方图标清单](https://endfield.hypergryph.com/cloud/manifest.webmanifest)
 
@@ -28,7 +28,7 @@ npm start
 
 ## 快捷键
 
-快捷键仅在游戏主窗口聚焦时响应。单独按 F1 至 F11 全部交给游戏，用于角色切换等游戏操作。
+同一用户配置第一次打开正式客户端时会显示快捷键提示，点击「知道了」即可关闭。旧版用户升级到 1.0.4 也会看到一次。快捷键仅在游戏主窗口聚焦时响应。单独按 F1 至 F11 全部交给游戏，用于角色切换等游戏操作。
 
 | 按键 | 操作 |
 | --- | --- |
@@ -53,9 +53,11 @@ npm start
 
 F12 的「请求串流分辨率」提供自动、720p、1080p、1440p、4K 和自定义宽高，单位为物理像素。「4K」向官方网页播放器请求 3840×2160。连接尚未建立时会保存偏好，等播放器同步时应用。选择「自动」会恢复网页的尺寸请求。开启「显示性能 HUD」后，「实收」显示 WebRTC 入站视频的分辨率。云端是否提供请求的尺寸取决于该次会话；更换为其他网页时，需要对方提供兼容的播放器接口。
 
-按 F12 可调锐化、对比度、饱和度和亮度。面板会标明滤镜已应用到游戏画布或视频。「恢复默认画质」会清除客户端叠加的滤镜并恢复视频原有样式。显示毛玻璃 HUD 或启用画质增强都会使用渲染资源，Direct Composition 和硬件独立翻转由驱动与系统决定。
+按 F12 可调锐化、对比度、饱和度和亮度。面板会标明滤镜已应用到游戏画布或视频。「恢复默认画质」会清除客户端叠加的滤镜并恢复视频原有样式。性能 HUD 贴在游戏画面的左上边缘，用一行透明底、带轻微阴影的文字显示。
 
 设置保存在 `app.getPath('userData')/config.json`，Windows 默认位置为 `%APPDATA%\Endfield Cloud Client\config.json`。退出后可直接编辑。登录数据使用独立的 `persist:endfield-cloud` 分区。手动回环使用单独的 `local-test` 配置，自动化使用临时目录。
+
+账号登录由官网处理。主窗口和登录弹窗共享 Chromium 会话，Windows 的 Cookie 数据库位于 `%APPDATA%\Endfield Cloud Client\Partitions\endfield-cloud\Network\Cookies`。1.0.4 的 Windows 发行版使用 Electron 默认的 Cookie 存储方式，Cookie 值默认明文落盘。官网使用的 Local Storage 和 IndexedDB 也没有客户端额外提供的加密层。[Electron 的 Cookie 加密说明](https://www.electronjs.org/docs/latest/tutorial/fuses#cookieencryption)
 
 ## 检查硬解
 
@@ -71,7 +73,7 @@ HUD 的码率、单帧解码时间、缓冲时间和丢包率取相邻样本差�
 可对指定版本的免安装程序运行回环冒烟。自动化会操作本机前台键鼠，请在结束游戏后运行。
 
 ```powershell
-node scripts/smoke.mjs "release/1.0.3/win-unpacked/云·终末地.exe"
+node scripts/smoke.mjs "release/1.0.4/win-unpacked/EndfieldCloudClient.exe"
 ```
 
 1.0.3 的 Windows 验证使用了发行包内的代码和独立临时配置。

@@ -10,16 +10,15 @@ export const overlayStyle = `
     text-align: start;
   }
   #hud {
-    position: fixed; top: 12px; left: 12px;
-    display: flex; align-items: center; gap: 0;
-    max-width: calc(100vw - 24px); overflow: hidden;
-    padding: 5px 9px; border: 1px solid #ffffff28; border-radius: 20px;
-    background: #121717d9; backdrop-filter: blur(5px);
-    font: 12px/18px Consolas, "SFMono-Regular", monospace;
+    position: fixed; top: 0; left: 0;
+    display: flex; align-items: baseline; gap: 6px;
+    max-width: 100%; overflow: hidden; padding: 0 3px;
+    background: transparent;
+    font: 11px/15px Consolas, "Microsoft YaHei UI", monospace;
+    text-shadow: 0 1px 2px #000a, 0 0 1px #0008;
     font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
   }
-  #hud span { flex: none; padding: 0 7px }
-  #hud span + span { border-left: 1px solid #ffffff30 }
+  #hud span { flex: none }
   #hud span:first-child { color: #ffdf72 }
   #hud .warn { color: #ffd36e }
   #hud .bad { color: #ff9686 }

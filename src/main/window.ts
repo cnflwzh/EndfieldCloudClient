@@ -6,18 +6,24 @@ import { configureSession, guardNavigation, isClientPage, PARTITION } from './se
 import { attachPointerInput } from './pointer-input'
 import { attachDecoderProbe } from './decoder-probe'
 
+type ShortcutAction = Command | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-internals'
+// The first-run guide and the input handler use the same bindings.
+const shortcuts = new Map<string, readonly [ShortcutAction, string]>([
+  ['F12', ['panel', '打开或收起设置，可在里面开启性能 HUD']],
+  ['Alt+Enter', ['fullscreen', '切换全屏与窗口模式']],
+  ['Ctrl+F5', ['hard-reload', '强制刷新网页，当前串流会断开']],
+  ['Ctrl+Shift+G', ['gpu', '打开 GPU 诊断']],
+  ['Ctrl+Shift+W', ['webrtc-internals', '打开 WebRTC 诊断']],
+  ['Ctrl+Shift+Q', ['release', '释放鼠标并退出全屏']]
+])
+
 function shortcut(input: Electron.Input) {
-  const key = input.key.toLowerCase()
-  if (input.meta || key === 'escape') return
-  if (input.control && input.shift && !input.alt) {
-    return ({ g: 'gpu', w: 'webrtc-internals', q: 'release' } as const)[key as 'g' | 'w' | 'q']
-  }
-  if (input.shift) return
-  if (input.control && !input.alt) {
-    if (key === 'f5') return 'hard-reload'
-  }
-  if (input.alt && !input.control && key === 'enter') return 'fullscreen'
-  if (!input.alt && !input.control && key === 'f12') return 'panel'
+  if (input.meta || input.key === 'Escape') return
+  const key = input.key.toUpperCase()
+  if (!input.control && !input.alt && key !== 'F12') return
+  const chord = (input.control ? 'Ctrl+' : '') + (input.shift ? 'Shift+' : '') +
+    (input.alt ? 'Alt+' : '') + (key === 'ENTER' ? 'Enter' : key)
+  return shortcuts.get(chord)?.[0]
 }
 
 /** Creates the game host and installs IPC before loading its initial URL. */
@@ -39,7 +45,17 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   win.on('page-title-updated', event => event.preventDefault())
   win.setMenu(null)
   guardNavigation(win, activeConfig, fixtureUrl)
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    win.show()
+    if (fixtureUrl || store.hasSeenShortcuts()) return
+    const lines = Array.from(shortcuts, ([keys, [, description]]) => keys + '　' + description)
+    if (process.platform === 'win32') lines.push('Alt+F4　关闭客户端')
+    void dialog.showMessageBox(win, {
+      type: 'info', title: '云·终末地', message: '客户端快捷键',
+      detail: lines.join('\n') + '\n\n快捷键在游戏窗口内生效。单按 F1 至 F11 可照常操作游戏。',
+      buttons: ['知道了'], defaultId: 0, cancelId: 0
+    }).then(() => store.markShortcutsSeen()).catch(error => console.warn('快捷键提示未完成', error))
+  })
   const permitted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     !win.isDestroyed() && event.sender === wc && event.senderFrame === wc.mainFrame &&
     isClientPage(event.senderFrame.url, activeConfig(), fixtureUrl)
