@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { productName, homepage } from '../../package.json'
 import { join } from 'node:path'
 import type { Command } from '../shared'
 import type { ConfigStore } from './config'
@@ -33,7 +34,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   const activeConfig = () => ({ ...store.get(), targetUrl: activeTarget })
   configureSession(activeConfig, fixtureUrl)
   const win = new BrowserWindow({
-    width: 1280, height: 760, minWidth: 640, minHeight: 400, title: '云·终末地',
+    width: 1280, height: 760, minWidth: 640, minHeight: 400, title: productName,
     icon: join(app.getAppPath(), 'assets', 'cloud-icon.png'),
     autoHideMenuBar: true, backgroundColor: '#000000', show: false, fullscreen: store.get().fullscreen,
     webPreferences: {
@@ -52,10 +53,13 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     const lines = Array.from(shortcuts, ([keys, [, description]]) => keys + '　' + description)
     if (process.platform === 'win32') lines.push('Alt+F4　关闭客户端')
     void dialog.showMessageBox(win, {
-      type: 'info', title: '云·终末地', message: '客户端快捷键',
+      type: 'info', title: productName, message: '客户端快捷键',
       detail: lines.join('\n') + '\n\n快捷键在游戏窗口内生效。单按 F1 至 F10 可照常操作游戏。',
-      buttons: ['知道了'], defaultId: 0, cancelId: 0
-    }).then(() => store.markShortcutsSeen()).catch(error => console.warn('快捷键提示未完成', error))
+      buttons: ['知道了', '在浏览器查看源码'], defaultId: 0, cancelId: 0
+    }).then(async ({ response }) => {
+      if (response === 1) await shell.openExternal(homepage)
+      store.markShortcutsSeen()
+    }).catch(error => console.warn('快捷键提示未完成', error))
   })
   const permitted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     !win.isDestroyed() && event.sender === wc && event.senderFrame === wc.mainFrame &&

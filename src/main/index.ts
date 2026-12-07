@@ -16,7 +16,7 @@ const directory = smoke ? (process.env.ENDFIELD_SMOKE_PROFILE || mkdtempSync(joi
 mkdirSync(directory, { recursive: true })
 app.setPath('userData', directory)
 app.setPath('sessionData', directory)
-if (process.platform === 'win32') app.setAppUserModelId('com.endfieldcloud.client')
+if (process.platform === 'win32') app.setAppUserModelId('io.github.cnflwzh.endfieldcloudclient')
 
 for (const flag of ['ignore-gpu-blocklist', 'enable-gpu-rasterization', 'enable-zero-copy',
   'enable-accelerated-video-decode', 'disable-renderer-backgrounding']) app.commandLine.appendSwitch(flag)

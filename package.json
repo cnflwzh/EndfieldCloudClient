@@ -1,9 +1,12 @@
 {
-  "name": "endfield-cloud-client",
-  "productName": "云·终末地",
-  "version": "1.0.5",
+  "name": "endfield-cloud-community-client",
+  "productName": "云终末地第三方客户端",
+  "version": "1.0.6",
   "private": true,
-  "description": "《云·终末地》桌面串流客户端",
+  "description": "用于《云·终末地》官方网页版的第三方桌面串流客户端",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/cnflwzh/EndfieldCloudClient",
+  "repository": { "type": "git", "url": "https://github.com/cnflwzh/EndfieldCloudClient.git" },
   "author": "Endfield Cloud Client contributors",
   "main": "dist/main.cjs",
   "engines": {
@@ -29,13 +32,15 @@
     "typescript": "~5.9.3"
   },
   "build": {
-    "appId": "com.endfieldcloud.client",
+    "appId": "io.github.cnflwzh.endfieldcloudclient",
     "directories": {
       "output": "release/${version}"
     },
     "files": [
       "dist/*.cjs",
       "assets/cloud-icon.png",
+      "LICENSE",
+      "NOTICE.md",
       "test/mock-webrtc.html",
       "package.json",
       "!node_modules/koffi/{doc,lib,vendor}/**/*",
@@ -54,7 +59,9 @@
       ]
     },
     "nsis": {
-      "shortcutName": "云·终末地",
+      "shortcutName": "云终末地第三方客户端",
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "installerLanguages": ["zh_CN"],
