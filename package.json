@@ -1,7 +1,7 @@
 {
   "name": "endfield-cloud-client",
   "productName": "云·终末地",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "《云·终末地》桌面串流客户端",
   "author": "Endfield Cloud Client contributors",
@@ -10,9 +10,10 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "postinstall": "install-electron",
+    "postinstall": "install-electron && node scripts/prepare-electron.mjs",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
+    "prestart": "node scripts/prepare-electron.mjs",
     "start": "npm run build && electron .",
     "test:local": "npm run build && electron . --test",
     "smoke": "npm run build && node scripts/smoke.mjs",
@@ -20,6 +21,7 @@
     "dist": "npm run build && electron-builder --publish never"
   },
   "devDependencies": {
+    "@electron/fuses": "1.8.0",
     "@types/node": "^24.0.0",
     "electron": "45.6.1",
     "electron-builder": "^26.0.0",
@@ -41,6 +43,9 @@
       "!node_modules/koffi/cnoke.cjs"
     ],
     "asar": true,
+    "electronFuses": {
+      "enableCookieEncryption": true
+    },
     "win": {
       "executableName": "EndfieldCloudClient",
       "icon": "assets/cloud-icon.png",

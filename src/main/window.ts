@@ -10,6 +10,7 @@ type ShortcutAction = Command | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-i
 // The first-run guide and the input handler use the same bindings.
 const shortcuts = new Map<string, readonly [ShortcutAction, string]>([
   ['F12', ['panel', '打开或收起设置，可在里面开启性能 HUD']],
+  ['F11', ['fullscreen', '切换全屏与窗口模式']],
   ['Alt+Enter', ['fullscreen', '切换全屏与窗口模式']],
   ['Ctrl+F5', ['hard-reload', '强制刷新网页，当前串流会断开']],
   ['Ctrl+Shift+G', ['gpu', '打开 GPU 诊断']],
@@ -20,7 +21,7 @@ const shortcuts = new Map<string, readonly [ShortcutAction, string]>([
 function shortcut(input: Electron.Input) {
   if (input.meta || input.key === 'Escape') return
   const key = input.key.toUpperCase()
-  if (!input.control && !input.alt && key !== 'F12') return
+  if (!input.control && !input.alt) return input.shift ? undefined : shortcuts.get(key)?.[0]
   const chord = (input.control ? 'Ctrl+' : '') + (input.shift ? 'Shift+' : '') +
     (input.alt ? 'Alt+' : '') + (key === 'ENTER' ? 'Enter' : key)
   return shortcuts.get(chord)?.[0]
@@ -52,7 +53,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     if (process.platform === 'win32') lines.push('Alt+F4　关闭客户端')
     void dialog.showMessageBox(win, {
       type: 'info', title: '云·终末地', message: '客户端快捷键',
-      detail: lines.join('\n') + '\n\n快捷键在游戏窗口内生效。单按 F1 至 F11 可照常操作游戏。',
+      detail: lines.join('\n') + '\n\n快捷键在游戏窗口内生效。单按 F1 至 F10 可照常操作游戏。',
       buttons: ['知道了'], defaultId: 0, cancelId: 0
     }).then(() => store.markShortcutsSeen()).catch(error => console.warn('快捷键提示未完成', error))
   })

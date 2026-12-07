@@ -227,9 +227,13 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
     // Game character selection and other bare function keys must reach the page unchanged.
     await evaluate('mock.keys.length = 0');
-    const gameKeys = Array.from({ length: 11 }, (_, i) => 'F' + (i + 1));
+    const gameKeys = Array.from({ length: 10 }, (_, i) => 'F' + (i + 1));
     for (const gameKey of gameKeys) key(gameKey);
-    await onPage('F1 到 F11 的按下和释放均送达游戏', 'mock.keys.length >= 22');
+    await onPage('F1 到 F10 的按下和释放均送达游戏', 'mock.keys.length >= 20');
+    key('F11');
+    await until('F11 进入宿主全屏', () => win.isFullScreen());
+    key('F11');
+    await until('F11 退出宿主全屏', () => !win.isFullScreen());
     const passed = await evaluate<string[]>("mock.keys.filter(e => e.trusted).map(e => e.type + ':' + e.key)");
     assert.deepEqual(passed, gameKeys.flatMap(name => ['keydown:' + name, 'keyup:' + name]));
     assert.equal(await evaluate('mock.statsCalls'), 0, '隐藏 HUD 不应采样');
