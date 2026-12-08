@@ -1,10 +1,11 @@
+import type { PageWindow } from './page-window'
 import { BrowserWindow, ipcMain, type IpcMainEvent } from 'electron'
 
 const intervalMs = 5 * 60_000
 
 /** Start or stop a five-minute clock for this game window. Closing the window disposes the clock and IPC. */
-export function attachKeepAlive(win: BrowserWindow, permitted: (event: IpcMainEvent) => boolean) {
-  const contents = win.webContents
+export function attachKeepAlive(win: PageWindow, permitted: (event: IpcMainEvent) => boolean) {
+  const contents = win.pageContents
   let timer: NodeJS.Timeout | undefined
   let sequence = 0
   let pending = 0

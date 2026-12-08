@@ -1,4 +1,5 @@
-import { ipcMain, screen, type BrowserWindow, type IpcMainInvokeEvent, type Input, type MouseInputEvent } from 'electron'
+import type { PageWindow } from './page-window'
+import { ipcMain, screen, type IpcMainInvokeEvent, type Input, type MouseInputEvent } from 'electron'
 import { createWindowsPointer } from './windows-pointer'
 import { RAW_COORD_BASE, RAW_COORD_PERIOD } from '../shared'
 
@@ -11,8 +12,8 @@ function advance(previous: number, delta: number) {
 /** Connect Win32 raw mouse deltas to Chromium at the game's locked target.
  * Buttons, wheel and every keyboard event continue through the normal window input path.
  */
-export function attachPointerInput(win: BrowserWindow, authorize: (event: IpcMainInvokeEvent) => void, enabled: () => boolean) {
-  const wc = win.webContents
+export function attachPointerInput(win: PageWindow, authorize: (event: IpcMainInvokeEvent) => void, enabled: () => boolean) {
+  const wc = win.pageContents
   let anchor: Electron.Point | null = null
   let virtual = { x: 0, y: 0 }
   let feeding = false
@@ -69,7 +70,7 @@ export function attachPointerInput(win: BrowserWindow, authorize: (event: IpcMai
     authorize(event)
     if (!enabled() || !Number.isFinite(x) || !Number.isFinite(y) || !win.isFocused()) return false
     const zoom = wc.getZoomFactor()
-    const content = win.getContentBounds()
+    const content = win.getPageBounds()
     const point = { x: Math.round(x * zoom), y: Math.round(y * zoom) }
     if (point.x < 0 || point.y < 0 || point.x >= content.width || point.y >= content.height) return false
     if (!pointer.lock(x, y)) return false

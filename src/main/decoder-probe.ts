@@ -1,4 +1,5 @@
-import { ipcMain, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import type { PageWindow } from './page-window'
+import { ipcMain, WebContentsView, type IpcMainInvokeEvent } from 'electron'
 import type { DecoderInfo, DecoderStream } from '../shared'
 import { PARTITION } from './session'
 
@@ -22,7 +23,7 @@ async function readDecoder(rid: number, stream: DecoderStream): Promise<DecoderI
 }
 
 /** Sample Chromium's unredacted diagnostics on demand. The view has no window, preload or remote content. */
-export function attachDecoderProbe(win: BrowserWindow, authorize: (event: IpcMainInvokeEvent) => void) {
+export function attachDecoderProbe(win: PageWindow, authorize: (event: IpcMainInvokeEvent) => void) {
   let cancel: (() => void) | undefined
   let lastRequest = 0
   ipcMain.handle('game:decoder', async (event, stream: DecoderStream | null): Promise<DecoderInfo | null> => {
@@ -54,7 +55,7 @@ export function attachDecoderProbe(win: BrowserWindow, authorize: (event: IpcMai
       if (!contents.isDestroyed()) contents.close()
     }
   })
-  win.webContents.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) cancel?.() })
-  win.webContents.on('render-process-gone', () => cancel?.())
+  win.pageContents.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) cancel?.() })
+  win.pageContents.on('render-process-gone', () => cancel?.())
   win.once('closed', () => { cancel?.(); ipcMain.removeHandler('game:decoder') })
 }

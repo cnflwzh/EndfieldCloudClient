@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>客户端地址栏</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #171c1e; color-scheme: dark; font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif }
+  header { height: 38px; padding: 4px 9px; display: flex; border-bottom: 1px solid #3b4447 }
+  input { width: 100%; padding: 0 12px; border: 1px solid #465055; border-radius: 16px; background: #262d30; color: #f0f2f2; font: inherit }
+  input:focus { outline: 2px solid #e5ce78; outline-offset: -2px }
+</style>
+<header><input aria-label="当前网页地址" placeholder="当前网页地址" dir="ltr" readonly spellcheck="false"></header>
+</html>

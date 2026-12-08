@@ -41,6 +41,7 @@ export const overlayStyle = `
   summary:hover, details[open] > summary { color: #f3d65f }
   summary:focus-visible { outline: 2px solid #f3d65f; outline-offset: -2px }
   .section-body { padding: 0 2px 12px }
+  .diagnostics { display: flex; flex-wrap: wrap; gap: 6px }
   .row { min-height: 29px }
   .slider { display: grid; grid-template-columns: 56px 1fr 40px; align-items: center; gap: 10px; min-height: 30px }
   .slider output { text-align: right; color: #d6dede; font: 12px/1.5 Consolas, monospace }

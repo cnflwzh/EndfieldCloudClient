@@ -9,6 +9,7 @@ if (process.isMainFrame && location.href !== 'about:blank') {
   const config: ClientConfig | null = ipcRenderer.sendSync('game:bootstrap')
   if (config) {
     const actions: HostActions = {
+      diagnostic: target => ipcRenderer.invoke('game:diagnostic', target),
       probeDecoder: stream => ipcRenderer.invoke('game:decoder', stream),
       nativePointer: process.platform === 'win32',
       pointerLock: (x, y) => ipcRenderer.invoke('game:pointer-lock', x, y),

@@ -1,4 +1,5 @@
-import { screen, type BrowserWindow } from 'electron'
+import type { PageWindow } from './page-window'
+import { screen } from 'electron'
 
 const WM_INPUT = 0x00ff
 const RID_INPUT = 0x10000003
@@ -36,9 +37,9 @@ function rect(x: number, y: number, width: number, height: number): Buffer {
   return result
 }
 
-function anchorPoint(win: BrowserWindow, x: number, y: number) {
-  const bounds = win.getContentBounds()
-  const zoom = win.webContents.getZoomFactor()
+function anchorPoint(win: PageWindow, x: number, y: number) {
+  const bounds = win.getPageBounds()
+  const zoom = win.pageContents.getZoomFactor()
   const left = Math.floor(x * zoom), top = Math.floor(y * zoom)
   if (left < 0 || top < 0 || left >= bounds.width || top >= bounds.height) return null
   return screen.dipToScreenPoint({ x: bounds.x + left, y: bounds.y + top })
@@ -78,7 +79,7 @@ function previousMouse(api: User32, deviceSize: number): Buffer {
  * Mouse buttons, wheels and keyboard input keep their normal Chromium delivery.
  */
 export function createWindowsPointer(
-  win: BrowserWindow, onMove: (dx: number, dy: number) => void, onRelease: () => void,
+  win: PageWindow, onMove: (dx: number, dy: number) => void, onRelease: () => void,
 ) {
   let api: User32 | undefined
   let restore: (() => void) | undefined
@@ -180,8 +181,8 @@ export function createWindowsPointer(
     win.on('resize', () => reposition?.())
     win.on('close', release)
     win.on('closed', release)
-    win.webContents.on('render-process-gone', release)
-    win.webContents.on('did-start-navigation', event => {
+    win.pageContents.on('render-process-gone', release)
+    win.pageContents.on('did-start-navigation', event => {
       if (event.isMainFrame && !event.isSameDocument) release()
     })
   }

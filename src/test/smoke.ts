@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { app, BrowserWindow } from 'electron';
+import type { PageWindow } from '../main/page-window';
 import { win32Input } from './win32-input';
 
 interface InspectedNode {
@@ -44,8 +45,8 @@ async function until(label: string, ready: () => Promise<unknown> | unknown, tim
  * Uses the same shortcuts and trusted mouse input as the desktop client.
  * Resolves after all assertions, throws on failure; the caller owns app exit.
  */
-export async function runSmoke(win: BrowserWindow): Promise<void> {
-  const wc = win.webContents;
+export async function runSmoke(win: PageWindow): Promise<void> {
+  const wc = win.pageContents;
   const evaluate = <T>(script: string): Promise<T> => wc.executeJavaScript(script);
   const log = (message: string) => console.log('[smoke] ' + message);
   async function focus() {

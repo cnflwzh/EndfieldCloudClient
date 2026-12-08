@@ -37,13 +37,13 @@ async function start() {
   win.once('closed', () => { main = null })
   if (smoke) {
     console.log('[smoke] Electron ' + process.versions.electron + ' / Chromium ' + process.versions.chrome)
-    win.webContents.on('preload-error', (_e, _path, error) => console.error('[preload]', error))
-    win.webContents.on('console-message', details => {
+    win.pageContents.on('preload-error', (_e, _path, error) => console.error('[preload]', error))
+    win.pageContents.on('console-message', details => {
       if (details.level === 'error') console.error('[renderer]', details.message)
     })
     await load()
     await runSmoke(win)
-    await win.loadURL('about:blank')
+    await win.pageContents.loadURL('about:blank')
     console.log('[smoke] 回环与宿主行为断言通过。')
     win.close()
     app.quit()

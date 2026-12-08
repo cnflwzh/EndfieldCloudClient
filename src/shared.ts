@@ -15,6 +15,7 @@ export interface ClientConfig {
   resolution: string
   lowLatency: boolean
   showHud: boolean
+  showAddressBar: boolean
   keepAlive: boolean
   fullscreenTakeover: boolean
   fullscreen: boolean
@@ -25,6 +26,8 @@ export interface ClientConfig {
 }
 
 export interface HostActions {
+  /** Open or focus the selected diagnostic tool for the game page. */
+  diagnostic(target: 'devtools' | 'gpu' | 'webrtc-internals'): Promise<void>
   /** Read the current inbound stream's decoder from local Chromium diagnostics. Null cancels a pending lookup. */
   probeDecoder(stream: DecoderStream | null): Promise<DecoderInfo | null>
   nativePointer: boolean

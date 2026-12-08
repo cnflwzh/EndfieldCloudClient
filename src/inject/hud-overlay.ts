@@ -35,7 +35,7 @@ function metric(value: number | null, digits = 0) {
  * the initial config, its RTC watcher and narrow host actions. Returned toggles handle host
  * shortcuts and update() accepts committed settings from the main process.
  */
-export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof createRtc>, actions: Pick<HostActions, "save" | "reload">,
+export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof createRtc>, actions: Pick<HostActions, "save" | "reload" | "diagnostic">,
   panelVisibility: (open: boolean) => void, resolution: ReturnType<typeof createResolution>) {
   const host = el("div");
   host.id = "endfield-client-overlay";
@@ -167,6 +167,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     }
     latency.checked = next.lowLatency;
     hudSetting.checked = next.showHud;
+    addressBar.checked = next.showAddressBar;
     keepAlive.checked = next.keepAlive;
     setHud(next.showHud);
     takeover.checked = next.fullscreenTakeover;
@@ -262,7 +263,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       await actions.reload(true);
     })().catch(() => { notice.textContent = "重连失败，可按 Ctrl+F5 重试。"; });
   }));
-  function checkbox(parent: HTMLElement, key: "lowLatency" | "fullscreenTakeover" | "showHud" | "keepAlive", name: string) {
+  function checkbox(parent: HTMLElement, key: "lowLatency" | "fullscreenTakeover" | "showHud" | "showAddressBar" | "keepAlive", name: string) {
     const input = el("input");
     input.type = "checkbox";
     input.id = key;
@@ -274,6 +275,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   }
   const latency = checkbox(stream, "lowLatency", "极速零缓冲");
   const hudSetting = checkbox(game, "showHud", "显示性能 HUD");
+  const addressBar = checkbox(game, "showAddressBar", "显示当前地址栏");
   const takeover = checkbox(game, "fullscreenTakeover", "窗口接管全屏");
   const keepAlive = checkbox(game, "keepAlive", "防断线");
   const keepAliveHint = el("p", "串流期间每 5 分钟按一次空格，可能触发游戏内动作。");
@@ -347,6 +349,14 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   address.className = "endpoint";
   address.append(target, button("reload", "重载", () => { void reload(); }));
   endpoint.append(address);
+  const diagnostics = section("group-diagnostics", "开发与诊断");
+  const tools = [["devtools", "开发者工具"], ["gpu", "GPU 诊断"], ["webrtc-internals", "WebRTC 诊断"]] as const;
+  diagnostics.classList.add("diagnostics");
+  for (const [tool, name] of tools) {
+    diagnostics.append(button("open-" + tool, name, () => {
+      void actions.diagnostic(tool).catch(() => { notice.textContent = "无法打开" + name; });
+    }));
+  }
   panel.append(notice);
   function togglePanel() {
     panel.hidden = !panel.hidden;

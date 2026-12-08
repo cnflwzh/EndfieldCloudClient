@@ -7,6 +7,7 @@ import { configureSession, guardNavigation, isClientPage, PARTITION } from './se
 import { attachPointerInput } from './pointer-input'
 import { attachDecoderProbe } from './decoder-probe'
 import { attachKeepAlive } from './keep-alive'
+import { createPageWindow } from './page-window'
 
 type ShortcutAction = Command | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-internals'
 // The first-run guide and the input handler use the same bindings.
@@ -34,7 +35,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   let activeTarget = store.get().targetUrl
   const activeConfig = () => ({ ...store.get(), targetUrl: activeTarget })
   configureSession(activeConfig, fixtureUrl)
-  const win = new BrowserWindow({
+  const win = createPageWindow({
     width: 1280, height: 760, minWidth: 640, minHeight: 400, title: productName,
     icon: join(app.getAppPath(), 'assets', 'cloud-icon.png'),
     autoHideMenuBar: true, backgroundColor: '#000000', show: false, fullscreen: store.get().fullscreen,
@@ -43,13 +44,14 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
       backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false,
       webSecurity: true, webviewTag: false
     }
-  })
-  const wc = win.webContents
+  }, store.get().showAddressBar)
+  const wc = win.pageContents
   win.on('page-title-updated', event => event.preventDefault())
   win.setMenu(null)
-  guardNavigation(win, activeConfig, fixtureUrl)
+  const showAddressBars = guardNavigation(win, activeConfig, fixtureUrl)
   win.once('ready-to-show', () => {
     win.show()
+    wc.focus()
     if (fixtureUrl || store.hasSeenShortcuts()) return
     const lines = Array.from(shortcuts, ([keys, [, description]]) => keys + '　' + description)
     if (process.platform === 'win32') lines.push('Alt+F4　关闭客户端')
@@ -107,7 +109,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   wc.on('did-stop-loading', () => { hardReloading = false })
   const load = () => {
     activeTarget = store.get().targetUrl
-    return win.loadURL(fixtureUrl ?? activeTarget)
+    return wc.loadURL(fixtureUrl ?? activeTarget)
   }
   // macOS completes fullscreen asynchronously. Resolve the page's promise on the native event.
   let transitions = Promise.resolve(false)
@@ -147,6 +149,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   ipcMain.handle('game:save', (event, patch) => {
     authorize(event)
     const next = store.save(patch)
+    showAddressBars(next.showAddressBar)
     configureKeepAlive(next.keepAlive)
     if (!next.fullscreenTakeover) releasePointer()
     wc.send('game:config', next)
@@ -173,6 +176,13 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     })
   }
   const diagnostics = new Map<string, BrowserWindow>()
+  ipcMain.handle('game:diagnostic', (event, target) => {
+    authorize(event)
+    if (target === 'devtools') {
+      wc.openDevTools({ mode: 'detach', activate: true })
+    } else if (target === 'gpu' || target === 'webrtc-internals') openDiagnostic(target)
+    else throw Error('未知的诊断工具')
+  })
   function openDiagnostic(name: 'gpu' | 'webrtc-internals') {
     const existing = diagnostics.get(name)
     if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return }
@@ -190,7 +200,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   // Pair each consumed keydown with its keyup, even if Ctrl is released first.
   const heldShortcuts = new Set<string>()
   win.on('blur', () => heldShortcuts.clear())
-  wc.on('before-input-event', (event, input) => {
+  const onShortcut = (event: Electron.Event, input: Electron.Input) => {
     if (!win.isFocused() || input.key === 'Escape') return
     if (input.type === 'keyUp') {
       if (heldShortcuts.delete(input.code)) event.preventDefault()
@@ -217,13 +227,15 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
       releasePointer()
       send('release')
       void setFullscreen(false).catch(console.error)
-    } else if (controlsReady) send(action)
+    } else if (controlsReady) { wc.focus(); send(action) }
     else pendingPanel = !pendingPanel
-  })
+  }
+  wc.on('before-input-event', onShortcut)
+  win.webContents.on('before-input-event', onShortcut)
   win.on('closed', () => {
     clearTimeout(closeTimer)
     ipcMain.removeListener('game:bootstrap', bootstrap)
-    for (const channel of ['game:save', 'game:reload', 'game:fullscreen']) ipcMain.removeHandler(channel)
+    for (const channel of ['game:save', 'game:reload', 'game:fullscreen', 'game:diagnostic']) ipcMain.removeHandler(channel)
     for (const diagnostic of diagnostics.values()) if (!diagnostic.isDestroyed()) diagnostic.close()
   })
   return { win, load, reportLoadFailure }
