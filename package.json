@@ -1,7 +1,7 @@
 {
   "name": "endfield-cloud-community-client",
   "productName": "云终末地第三方客户端",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "description": "用于《云·终末地》官方网页版的第三方桌面串流客户端",
   "license": "AGPL-3.0-only",

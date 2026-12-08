@@ -15,6 +15,7 @@ export interface ClientConfig {
   resolution: string
   lowLatency: boolean
   showHud: boolean
+  keepAlive: boolean
   fullscreenTakeover: boolean
   fullscreen: boolean
   sharpen: number
@@ -39,6 +40,8 @@ export interface DecoderInfo { implementation: string; efficient: boolean | null
 
 export type Command = 'panel' | 'release'
 export interface PageController {
+  /** True only while receiving game video and with no settings, form or dialog taking input. */
+  canSendKeepAlive(): boolean
   pointerReleased(): void
   command(command: Command): void
   configure(config: ClientConfig): void

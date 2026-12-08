@@ -18,6 +18,10 @@ if (process.isMainFrame && location.href !== 'about:blank') {
       fullscreen: enabled => ipcRenderer.invoke('game:fullscreen', enabled)
     }
     const page: PageController = contextBridge.executeInMainWorld({ func: installGame, args: [config, actions] })
+    // The host owns the clock. Only the current document can acknowledge a tick.
+    ipcRenderer.on('game:keep-alive-tick', (_event, tick: number) => {
+      if (page.canSendKeepAlive()) ipcRenderer.send('game:keep-alive-ready', tick)
+    })
     ipcRenderer.on('game:pointer-released', () => page.pointerReleased())
     ipcRenderer.on('game:command', (_event, command: Command) => page.command(command))
     ipcRenderer.on('game:config', (_event, next: ClientConfig) => page.configure(next))

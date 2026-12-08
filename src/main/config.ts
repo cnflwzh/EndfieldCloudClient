@@ -8,6 +8,7 @@ const defaults: ClientConfig = {
   resolution: 'auto',
   lowLatency: true,
   showHud: false,
+  keepAlive: false,
   fullscreenTakeover: true,
   fullscreen: false,
   sharpen: 0, contrast: 100, saturation: 100, brightness: 100
@@ -25,7 +26,7 @@ function checkedPatch(data: unknown, fromFile: boolean): Partial<ClientConfig> {
       patch.resolution = value
     } else if (key === 'codec' && CODECS.some(codec => codec === value)) {
       patch.codec = value as ClientConfig['codec']
-    } else if ((key === 'fullscreenTakeover' || key === 'lowLatency' || key === 'showHud' || (fromFile && key === 'fullscreen')) && typeof value === 'boolean') {
+    } else if ((key === 'fullscreenTakeover' || key === 'lowLatency' || key === 'showHud' || key === 'keepAlive' || (fromFile && key === 'fullscreen')) && typeof value === 'boolean') {
       patch[key] = value
     } else if ((key === 'sharpen' || key === 'contrast' || key === 'saturation' || key === 'brightness') &&
       typeof value === 'number' && Number.isFinite(value) &&

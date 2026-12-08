@@ -1,4 +1,4 @@
-import { app, BrowserWindow, session, shell, type Session, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, session, shell, type Session, type WebContents } from 'electron'
 import type { ClientConfig } from '../shared'
 
 export const PARTITION = 'persist:endfield-cloud'
@@ -77,6 +77,47 @@ function openInBrowser(url: URL | null): void {
   void shell.openExternal(url.href).catch(() => console.warn('无法打开系统浏览器'))
 }
 
+/** Display the committed top-level address in native window chrome, outside the payment page's control. */
+function showPopupAddress(child: BrowserWindow): void {
+  const contents = child.webContents
+  const address = () => contents.getURL() || 'about:blank'
+  const updateTitle = () => {
+    const url = new URL(address())
+    // OAuth and checkout URLs can contain tokens. Keep the query and fragment out of the taskbar.
+    url.search = ''
+    url.hash = ''
+    child.setTitle(url.href)
+  }
+  let inspecting = false
+  async function inspect() {
+    if (inspecting || child.isDestroyed()) return
+    inspecting = true
+    const current = address()
+    try {
+      const { response } = await dialog.showMessageBox(child, {
+        title: '当前网址', message: '当前页面的完整网址', detail: current,
+        buttons: ['关闭', '复制网址'], defaultId: 0, cancelId: 0,
+      })
+      if (response === 1) clipboard.writeText(current)
+    } finally { inspecting = false }
+  }
+  const inspectAddress = () => { void inspect().catch(() => console.warn('无法显示当前网址')) }
+  child.on('page-title-updated', event => event.preventDefault())
+  contents.on('did-navigate', updateTitle)
+  contents.on('did-navigate-in-page', (_event, _url, mainFrame) => { if (mainFrame) updateTitle() })
+  updateTitle()
+  if (process.platform !== 'darwin') {
+    child.setMenu(Menu.buildFromTemplate([{ label: '查看完整网址 (Ctrl+L)', click: inspectAddress }]))
+    child.setMenuBarVisibility(true)
+  }
+  contents.on('before-input-event', (event, input) => {
+    if (input.code !== 'KeyL' || input.alt || input.shift ||
+        !(process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta)) return
+    event.preventDefault()
+    if (input.type === 'keyDown' && !input.isAutoRepeat) inspectAddress()
+  })
+}
+
 /**
  * Attach to the main window before its first load. Login/payment children retain
  * their browser opener, GET/POST payload and shared cookies. Navigation rules
@@ -113,8 +154,8 @@ export function guardNavigation(win: BrowserWindow, getConfig: () => ClientConfi
         action: 'allow',
         outlivesOpener: false,
         overrideBrowserWindowOptions: {
-          parent: current, width: 920, height: 740, autoHideMenuBar: true,
-          frame: true, fullscreen: false, alwaysOnTop: false,
+          parent: current, width: 920, height: 740, autoHideMenuBar: false,
+          frame: true, titleBarStyle: 'default', fullscreen: false, fullscreenable: false, alwaysOnTop: false,
           webPreferences: {
             partition: PARTITION, nodeIntegration: false, contextIsolation: true,
             sandbox: true, webSecurity: true, webviewTag: false,
@@ -122,7 +163,7 @@ export function guardNavigation(win: BrowserWindow, getConfig: () => ClientConfi
         },
         createWindow(options) {
           const child = new BrowserWindow(options)
-          child.setMenu(null)
+          showPopupAddress(child)
           attach(child)
           return child.webContents
         },

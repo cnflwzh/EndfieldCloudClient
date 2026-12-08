@@ -238,6 +238,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     assert.deepEqual(passed, gameKeys.flatMap(name => ['keydown:' + name, 'keyup:' + name]));
     assert.equal(await evaluate('mock.statsCalls'), 0, '隐藏 HUD 不应采样');
     key('F12');
+    await clickNode((await control('group-game')).nodeId);
     await clickNode((await control('showHud')).nodeId);
     key('F12');
     await onPage('开启 HUD 后多轮采样', 'mock.statsCalls >= 4', 8000);
@@ -303,6 +304,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     key('F12');
     await onPage('F12 打开面板时释放鼠标', 'document.pointerLockElement === null');
     if (nativeInput) assert(!nativeInput.confined(), 'F12 后 Win32 光标仍被限制');
+    await clickNode((await control('group-picture')).nodeId);
     await clickNode((await control('sharpen')).nodeId);
     await onPage('锐化滑块真实输入应用于视频', `getComputedStyle(document.querySelector('video')).filter.includes('endfield-cas-sharpen')`);
     await until('设置写入临时配置文件', async () => await savedSharpen() > 0);
@@ -323,6 +325,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     await checkNegotiation('SDP fallback');
     await inspect();
     key('F12');
+    await clickNode((await control('group-picture')).nodeId);
     await clickNode((await control('reset')).nodeId);
     await onPage('恢复默认画质后清除 filter', "getComputedStyle(document.querySelector('video')).filter === 'none'");
     await until('恢复默认值已写入', async () => await savedSharpen() === 0);

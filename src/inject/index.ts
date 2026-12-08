@@ -13,6 +13,15 @@ export function install(config: ClientConfig, actions: HostActions): PageControl
   const resolution = createResolution(config.resolution)
   const overlay = createOverlay(config, rtc, actions, pointer.panelVisibility, resolution)
   return {
+    canSendKeepAlive() {
+      if (overlay.panelOpen() || !rtc.receivingVideo()) return false
+      const dialogs = document.querySelectorAll('dialog:modal, [aria-modal="true"]:not([hidden])')
+      if (Array.from(dialogs).some(dialog => dialog.checkVisibility())) return false
+      let active = document.activeElement
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+      return !active?.closest('input, textarea, select, button, a[href], summary, iframe, [role="textbox"], [role="button"]') &&
+        !(active instanceof HTMLElement && active.isContentEditable)
+    },
     command(command) {
       if (command === 'panel') overlay.togglePanel()
       if (command === 'release') { pointer.release(); fullscreen.release() }

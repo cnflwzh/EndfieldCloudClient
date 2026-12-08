@@ -6,6 +6,7 @@ import type { ConfigStore } from './config'
 import { configureSession, guardNavigation, isClientPage, PARTITION } from './session'
 import { attachPointerInput } from './pointer-input'
 import { attachDecoderProbe } from './decoder-probe'
+import { attachKeepAlive } from './keep-alive'
 
 type ShortcutAction = Command | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-internals'
 // The first-run guide and the input handler use the same bindings.
@@ -71,6 +72,8 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     event.returnValue = permitted(event) ? { ...store.get(), fullscreen: win.isFullScreen() } : null
   }
   const releasePointer = attachPointerInput(win, authorize, () => store.get().fullscreenTakeover)
+  const configureKeepAlive = attachKeepAlive(win, permitted)
+  configureKeepAlive(store.get().keepAlive)
   attachDecoderProbe(win, authorize)
   const send = (command: Command) => wc.send('game:command', command)
   // A shortcut can arrive between documents, before the new preload can receive IPC.
@@ -144,6 +147,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   ipcMain.handle('game:save', (event, patch) => {
     authorize(event)
     const next = store.save(patch)
+    configureKeepAlive(next.keepAlive)
     if (!next.fullscreenTakeover) releasePointer()
     wc.send('game:config', next)
     return next

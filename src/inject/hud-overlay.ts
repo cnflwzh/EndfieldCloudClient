@@ -126,15 +126,16 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   const header = el("header");
   header.append(title, close);
   panel.append(header);
-  function section(text: string, action?: HTMLButtonElement) {
-    const area = el("section");
-    const bar = el("div");
-    bar.className = "bar";
-    bar.append(el("h3", text));
-    if (action) bar.append(action);
-    area.append(bar);
-    panel.append(area);
-    return area;
+  function section(id: string, text: string) {
+    const group = el("details");
+    group.name = "client-settings";
+    const summary = el("summary", text);
+    summary.id = id;
+    const body = el("div");
+    body.className = "section-body";
+    group.append(summary, body);
+    panel.append(group);
+    return body;
   }
   const notice = el("p");
   notice.id = "notice";
@@ -166,6 +167,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     }
     latency.checked = next.lowLatency;
     hudSetting.checked = next.showHud;
+    keepAlive.checked = next.keepAlive;
     setHud(next.showHud);
     takeover.checked = next.fullscreenTakeover;
     if (shadow.activeElement !== target) target.value = next.targetUrl;
@@ -193,8 +195,8 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     if (!saving) saving = drain().finally(() => { saving = null; });
     return saving;
   }
-  const reset = button("reset", "恢复默认画质", () => { void persist(qualityDefaults); });
-  const picture = section("画面", reset);
+  const game = section("group-game", "游戏与窗口");
+  const picture = section("group-picture", "画质增强");
   const sliders: Array<[QualityKey, HTMLInputElement, HTMLOutputElement]> = [];
   const qualityNames: Array<[QualityKey, string]> = [
     ["sharpen", "锐化"], ["contrast", "对比度"], ["saturation", "饱和度"], ["brightness", "亮度"],
@@ -216,14 +218,14 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     row.append(label(name, key), input, output);
     picture.append(row);
   }
-  picture.append(filterStatus);
+  picture.append(filterStatus, button("reset", "恢复默认画质", () => { void persist(qualityDefaults); }));
 
-  const stream = section("串流与窗口");
-  function row(text: string, control: HTMLElement) {
+  const stream = section("group-stream", "编码与延迟");
+  function row(parent: HTMLElement, text: string, control: HTMLElement) {
     const wrap = el("div");
     wrap.className = "row";
     wrap.append(label(text, control.id), control);
-    stream.append(wrap);
+    parent.append(wrap);
   }
   const codec = el("div");
   codec.id = "codec";
@@ -242,7 +244,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     codecButtons.set(value, option);
     codec.append(option);
   }
-  row("优先编码", codec);
+  row(stream, "优先编码", codec);
   const codecStatus = el("p");
   codecStatus.id = "codec-status";
   function showCodecs() {
@@ -260,20 +262,25 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       await actions.reload(true);
     })().catch(() => { notice.textContent = "重连失败，可按 Ctrl+F5 重试。"; });
   }));
-  function checkbox(key: "lowLatency" | "fullscreenTakeover" | "showHud", name: string) {
+  function checkbox(parent: HTMLElement, key: "lowLatency" | "fullscreenTakeover" | "showHud" | "keepAlive", name: string) {
     const input = el("input");
     input.type = "checkbox";
     input.id = key;
     input.addEventListener("change", event => {
       if (event.isTrusted) void persist({ [key]: input.checked });
     });
-    row(name, input);
+    row(parent, name, input);
     return input;
   }
-  const latency = checkbox("lowLatency", "极速零缓冲");
-  const hudSetting = checkbox("showHud", "显示性能 HUD");
-  const takeover = checkbox("fullscreenTakeover", "窗口接管全屏");
-  const dimensions = section("请求串流分辨率");
+  const latency = checkbox(stream, "lowLatency", "极速零缓冲");
+  const hudSetting = checkbox(game, "showHud", "显示性能 HUD");
+  const takeover = checkbox(game, "fullscreenTakeover", "窗口接管全屏");
+  const keepAlive = checkbox(game, "keepAlive", "防断线");
+  const keepAliveHint = el("p", "串流期间每 5 分钟按一次空格，可能触发游戏内动作。");
+  keepAliveHint.id = "keep-alive-hint";
+  keepAlive.setAttribute("aria-describedby", keepAliveHint.id);
+  game.append(keepAliveHint);
+  const dimensions = section("group-resolution", "请求串流分辨率");
   const presets = el("div");
   presets.id = "resolution-presets";
   const sizeButtons = new Map<string, HTMLButtonElement>();
@@ -307,7 +314,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   sizeStatus.id = "resolution-status";
   sizeStatus.setAttribute("role", "status");
   dimensions.append(presets, custom, sizeStatus);
-  const endpoint = section("游戏入口");
+  const endpoint = section("group-endpoint", "游戏入口");
   const target = el("input");
   target.id = "targetUrl";
   target.type = "url";
@@ -372,5 +379,5 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     });
   }
   sync();
-  return { togglePanel, update(next: ClientConfig) { saved = next; sync(); } };
+  return { togglePanel, panelOpen: () => !panel.hidden, update(next: ClientConfig) { saved = next; sync(); } };
 }

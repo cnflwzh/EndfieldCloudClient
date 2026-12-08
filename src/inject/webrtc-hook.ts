@@ -162,6 +162,11 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
   }
 
   return {
+    receivingVideo(): boolean {
+      return peers().some(peer => peer.connectionState === 'connected' && peer.getTransceivers().some(tx =>
+        (tx.currentDirection === 'recvonly' || tx.currentDirection === 'sendrecv') &&
+        tx.receiver.track.kind === 'video' && tx.receiver.track.readyState === 'live' && !tx.receiver.track.muted))
+    },
     update(next: ClientConfig): void {
       if (codec !== next.codec) {
         codec = next.codec

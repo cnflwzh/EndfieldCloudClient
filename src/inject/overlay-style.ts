@@ -32,14 +32,16 @@ export const overlayStyle = `
   }
   #panel:focus { outline: none }
   #panel::backdrop { background: transparent }
-  header, .row, .bar { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+  header, .row { display: flex; align-items: center; justify-content: space-between; gap: 10px }
   header { position: sticky; top: 0; z-index: 1; padding: 14px 0 10px; background: #171c1e }
-  h2, h3 { margin: 0 }
-  h2 { font-size: 16px; font-weight: 650 }
-  h3 { font-size: 12px; font-weight: 650; color: #e8d477 }
-  section { padding: 12px 0; border-top: 1px solid #343d3e }
+  h2 { margin: 0; font-size: 16px; font-weight: 650 }
+  details { border-top: 1px solid #343d3e }
+  summary { padding: 10px 2px; cursor: pointer; font-weight: 600 }
+  summary::marker { color: #9ba7a9 }
+  summary:hover, details[open] > summary { color: #f3d65f }
+  summary:focus-visible { outline: 2px solid #f3d65f; outline-offset: -2px }
+  .section-body { padding: 0 2px 12px }
   .row { min-height: 29px }
-  .bar { margin-bottom: 6px }
   .slider { display: grid; grid-template-columns: 56px 1fr 40px; align-items: center; gap: 10px; min-height: 30px }
   .slider output { text-align: right; color: #d6dede; font: 12px/1.5 Consolas, monospace }
   button, input, select { font: inherit; color: inherit; margin: 0 }
@@ -56,7 +58,7 @@ export const overlayStyle = `
   #codec button { font-size: 12px; padding: 3px 5px }
   #codec button[aria-pressed=true], #resolution-presets button[aria-pressed=true] { color: #15191a; background: #f3d65f }
   #codec button:disabled { opacity: .55; cursor: default }
-  #codec-status, #filter-status, #resolution-status { margin: 5px 0; color: #c4cdd0; font-size: 12px }
+  #codec-status, #filter-status, #resolution-status, #keep-alive-hint { margin: 5px 0; color: #c4cdd0; font-size: 12px }
   #resolution-presets, .dimensions { display: flex; align-items: center; gap: 5px; margin: 5px 0 }
   .dimensions input { min-width: 0; flex: 1; background: #262d2f; border: 1px solid #4d5859; border-radius: 5px; padding: 4px 6px }
   #filter-status:empty { display: none }
