@@ -88,6 +88,12 @@
       "category": "Game"
     }
   },
+  "overrides": {
+    "@electron/asar": "4.3.4",
+    "glob": "14.0.9",
+    "minimatch@>=7": "11.0.13",
+    "tar": "8.1.8"
+  },
   "optionalDependencies": {
     "koffi": "3.4.1"
   }
