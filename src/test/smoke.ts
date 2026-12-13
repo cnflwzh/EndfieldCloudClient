@@ -179,6 +179,9 @@ export async function runSmoke(win: PageWindow): Promise<void> {
       await onPage('持续按下左键时反向转动保持精确位移和按键状态',
         "['mousemove','pointermove'].every(type => mock.mouse.some(e => e.type === type && e.buttons === 1 && e.x === -25 && e.y === -13))");
     } finally { nativeInput.leftUp(); }
+    // Win32 SendInput returns before Chromium dispatches the release. Drain it
+    // before the next press so it cannot be mistaken for an interrupted hold.
+    await onPage('上一轮左键已松开', "mock.mouse.filter(e => e.type === 'mouseup' && e.button === 0).length === 2");
     log('Win32 鼠标移动 (13,7)、左键及滚轮真实投递到锁定目标；光标保持 ' +
       JSON.stringify(anchor) + '。页面事件 ' + JSON.stringify(await evaluate('mock.mouse')));
   }
@@ -201,8 +204,9 @@ export async function runSmoke(win: PageWindow): Promise<void> {
         const count = await evaluate<number>("mock.mouse.filter(e => e.type === 'mousemove').length");
         mouse.move(i % 2 ? 7 : -7, 3);
         await onPage('持续长按移动', `mock.mouse.filter(e => e.type === 'mousemove').length > ${count}`);
-        assert(await evaluate<boolean>(`mock.mouse.every(e => e.type !== 'mouseup' &&
-          (!['mousemove','pointermove'].includes(e.type) || (e.buttons & 1)))`), '实际松开前移动事件丢失左键标记');
+        const unexpected = await evaluate(`mock.mouse.find(e => e.type === 'mouseup' ||
+          (['mousemove','pointermove'].includes(e.type) && !(e.buttons & 1)))`);
+        assert(!unexpected, '实际松开前左键状态异常 ' + JSON.stringify(unexpected));
       }
     } finally { mouse.leftUp(); }
     await onPage('物理松开送达视频', "mock.mouse.some(e => e.type === 'mouseup' && e.buttons === 0)");
@@ -243,11 +247,66 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     assert(win.isFullScreen(), '真实 Pointer Lock 下 Escape 导致宿主退出全屏');
     assert(await evaluate<boolean>('!!document.fullscreenElement'), '真实 Pointer Lock 下虚拟全屏状态丢失');
   }
+  async function checkHudSources() {
+    // Hidden Chromium windows can suspend requestAnimationFrame. Keep the
+    // fixture's source changing without activating the desktop or sending input.
+    async function hiddenReady() {
+      await evaluate(`(() => {
+        const source = document.querySelector('canvas');
+        const ctx = source.getContext('2d');
+        const timer = setInterval(() => {
+          ctx.fillStyle = 'hsl(' + Math.floor(performance.now() / 10 % 360) + ' 80% 60%)';
+          ctx.fillRect(0,0,80,80);
+        }, 50);
+        addEventListener('pagehide', () => clearInterval(timer), { once:true });
+      })()`);
+      try { await ready(); }
+      catch (error) {
+        log('回环状态 ' + await evaluate(`(async()=>JSON.stringify([mock.phase,mock.peers.map(pc=>pc.connectionState),
+          await mock.received?.(), document.querySelector('video')?.videoWidth]))()`));
+        throw error;
+      }
+    }
+    let hudText = '';
+    await hiddenReady();
+    await until('启动时已开启 HUD 的 WebRTC 采样', async () => /VP9/.test(textOf(await control('hud'))));
+    log('启动时 WebRTC HUD ' + textOf(await control('hud')));
+    // Exercise the second transport without a live peer or HTML video.
+    await evaluate(`(() => {
+      for (const peer of mock.peers) peer.close();
+      document.querySelector('video').remove();
+      document.querySelector('canvas').id = 'WelinkGameVideo';
+      window.WelinkCloudGame = class {
+        _handleRtcReportDataList(report) { this.calls = (this.calls || 0) + 1; return report; }
+      };
+      const player = mock.player = new WelinkCloudGame();
+      mock.sdkTimer = setInterval(() => {
+        const data = {frameWidth:1920,frameHeight:1080,fpsReal:60,renderFps:59,
+          bandWidth:2500000,udpDelay:23,packetLossRate:0,decodeTime:4};
+        if (player._handleRtcReportDataList(data) !== data) mock.badReturn = true;
+      }, 500);
+    })()`);
+    await until('Canvas 播放器独立报告分辨率、帧率、码率和延迟', async () => {
+      hudText = textOf(await control('hud'));
+      return /播放器统计/.test(hudText) && /1920×1080 @ 60fps/.test(hudText) &&
+        /20.0 Mbps/.test(hudText) && /RTT 23 ms/.test(hudText);
+    }, 10000);
+    assert(await evaluate('mock.player.calls > 0 && !mock.badReturn'));
+    log('Canvas HUD ' + hudText);
+    await evaluate('clearInterval(mock.sdkTimer)');
+    await until('停止上报后不保留旧帧', async () => /串流已中断/.test(textOf(await control('hud'))), 8500);
+    log('Canvas 上报过期已清除');
+    await wc.loadURL(wc.getURL());
+    await hiddenReady();
+    await until('恢复 WebRTC 后 HUD 自动重新采样', async () => /VP9/.test(textOf(await control('hud'))));
+    log('Canvas 过期与重新进入 WebRTC 后的 HUD 恢复均已确认');
+  }
   let blinkFullscreenEvents = 0;
   const blinkEntry = () => { blinkFullscreenEvents++; };
   wc.on('enter-html-full-screen', blinkEntry);
   wc.debugger.attach('1.3');
   try {
+    if (process.argv.includes('--hud-only')) return await checkHudSources();
     await focus();
     await ready();
     log('本机视频接收能力 ' + await evaluate(
@@ -312,7 +371,7 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     log('短按与长按 Escape 均送达页面；宿主保持全屏，Blink 全屏进入次数为 0');
 
     await testCapture();
-    await testHeldButton();
+    for (let round = 0; round < 5; round++) await testHeldButton();
     await escapeWithLock(false);
     await escapeWithLock(true);
     if (nativeInput) {

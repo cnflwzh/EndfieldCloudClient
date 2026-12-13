@@ -1,3 +1,5 @@
+import type { Preferences } from './preferences'
+export type Background = 'active' | 'blur' | 'minimized'
 export const CODECS = ['auto', 'AV1', 'H265', 'H264', 'VP9'] as const
 
 /** Parse the persisted width x height in physical pixels. Auto and invalid values return null. */
@@ -9,7 +11,7 @@ export function resolutionSize(value: unknown): { width: number; height: number 
 }
 
 /** Persisted settings. Filter values are percentages; fullscreen is the host window mode. */
-export interface ClientConfig {
+export interface ClientConfig extends Preferences {
   targetUrl: string
   codec: typeof CODECS[number]
   resolution: string
@@ -26,6 +28,10 @@ export interface ClientConfig {
 }
 
 export interface HostActions {
+  media(operation:string, payload?:unknown):Promise<any>
+  history(seconds:number,bytes:number,fps:number,rtt:number,freezes:number):void
+  stream(live:boolean):void
+  control(operation:string, payload?:unknown):Promise<any>
   /** Open or focus the selected diagnostic tool for the game page. */
   diagnostic(target: 'devtools' | 'gpu' | 'webrtc-internals'): Promise<void>
   /** Read the current inbound stream's decoder from local Chromium diagnostics. Null cancels a pending lookup. */
@@ -41,10 +47,12 @@ export interface HostActions {
 export interface DecoderStream { id: string; ssrc: number; track: string }
 export interface DecoderInfo { implementation: string; efficient: boolean | null }
 
-export type Command = 'panel' | 'release'
+export type Command = 'panel' | 'release' | 'shot' | 'record' | 'replay' | 'compare' | 'original-end'
 export interface PageController {
   /** True only while receiving game video and with no settings, form or dialog taking input. */
   canSendKeepAlive(): Promise<boolean>
+  background(state:Background):void
+  notify(text:string):void
   pointerReleased(): void
   command(command: Command): void
   configure(config: ClientConfig): void

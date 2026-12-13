@@ -23,7 +23,10 @@ export function install(config: ClientConfig, actions: HostActions): PageControl
       return !active?.closest('input, textarea, select, button, a[href], summary, iframe, [role="textbox"], [role="button"]') &&
         !(active instanceof HTMLElement && active.isContentEditable)
     },
+    background: overlay.background,
+    notify: overlay.notify,
     command(command) {
+      if (command !== 'panel') overlay.command(command)
       if (command === 'panel') overlay.togglePanel()
       if (command === 'release') { pointer.release(); fullscreen.release() }
     },

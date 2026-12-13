@@ -4,11 +4,68 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>客户端地址栏</title>
 <style>
-  * { box-sizing: border-box }
-  body { margin: 0; background: #171c1e; color-scheme: dark; font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif }
-  header { height: 38px; padding: 4px 9px; display: flex; border-bottom: 1px solid #3b4447 }
-  input { width: 100%; padding: 0 12px; border: 1px solid #465055; border-radius: 16px; background: #262d30; color: #f0f2f2; font: inherit }
-  input:focus { outline: 2px solid #e5ce78; outline-offset: -2px }
+  * { box-sizing:border-box }
+  body { margin:0; color-scheme:dark; color:#e8edf1; font:12px "Segoe UI","Microsoft YaHei UI",sans-serif; user-select:none }
+  header { height:38px; display:flex; align-items:center; gap:12px; padding:0 10px; background:linear-gradient(115deg,#22282d,#151a1f 42%); border-bottom:1px solid #ffffff16 }
+  .host header { padding:0 0 0 14px; app-region:drag }
+  b { display:flex; align-items:center; gap:8px; white-space:nowrap; font-size:13px; letter-spacing:1px; font-weight:600 }
+  b svg { color:#ffda58; width:21px; height:21px; fill:currentColor; stroke:none }
+  .live b::after { content:"串流中"; background:#65e6bb14; border:1px solid #65e6bb30; color:#87efc9; border-radius:4px; padding:1px 5px; font:11px/15px "Microsoft YaHei UI"; letter-spacing:0 }
+  .address { display:flex; align-items:center; min-width:0; flex:1; gap:8px; height:26px; padding:0 10px; border:1px solid #ffffff16; border-radius:6px; background:#080c1166; color:#85929d; app-region:no-drag }
+  .address:focus-within { border-color:#efd060; color:#efd060 }
+  input { flex:1; min-width:0; background:none; color:#bec9d2; font:12px "Segoe UI","Microsoft YaHei UI",sans-serif; border:0; outline:none; padding:0; user-select:text }
+  input:focus { color:white }
+  nav { display:flex; align-items:center; margin-left:auto; gap:2px; height:100%; app-region:no-drag }
+  svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none }
+  a { display:flex; align-items:center; justify-content:center; gap:5px; padding:0 9px; height:27px; border-radius:5px; text-decoration:none; white-space:nowrap; color:#c4ced6; transition:background-color .12s,color .12s }
+  a:hover { color:white; background:#ffffff15 }
+  a:focus-visible { outline:2px solid #ffda58; outline-offset:-2px }
+  a:active { background:#ffffff25 }
+  .tools { display:flex; gap:2px; padding-right:10px; margin-right:3px; border-right:1px solid #ffffff25 }
+  .system { height:100%; width:44px; border-radius:0 }
+  .system svg { width:14px; height:14px; stroke-width:1.6 }
+  .system:last-child:hover { background:#ce3544 }
+  .pinned .pin,.mini .miniature,.fullscreen .full { background:#ffd85a1a; color:#ffde70 }
+  .muted .audio { background:#ff8b7b19; color:#ffa69a }
+  .alternate,.muted .audio .normal,.maximized .zoom .normal,.fullscreen .full .normal,.mini .miniature .normal { display:none }
+  .muted .audio .alternate,.maximized .zoom .alternate,.fullscreen .full .alternate,.mini .miniature .alternate { display:block }
+  body:not(.host) :is(b,nav),.hidden .address,.mini :is(.pin,.full,.zoom),.fullscreen .zoom { display:none }
+  @media(max-width:1020px) {
+    .tools a { font-size:0; gap:0; width:34px }
+    .tools svg { width:17px; height:17px }
+  }
+  @media(max-width:690px) {
+    .live b::after { display:none }
+    .system { width:34px }
+    .tools { margin:0; padding-right:5px }
+    .tools a { width:29px; padding:0 }
+    header { gap:7px }
+    b { font-size:0; gap:0 }
+  }
+  @media(max-width:490px) {
+    .tools .shot,.tools .full { display:none }
+    .system { width:29px }
+  }
+  @media(prefers-reduced-motion:reduce) { a { transition:none } }
 </style>
-<header><input aria-label="当前网页地址" placeholder="当前网页地址" dir="ltr" readonly spellcheck="false"></header>
+<header>
+  <b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20l-3 5H8l-3 5H0l5-8zM9 12h9l-3 5H6zM5 19h9l-2 3H3z"/></svg>云终末地</b>
+  <label class="address">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg>
+    <input aria-label="当前网页地址" placeholder="当前网页地址" dir="ltr" readonly spellcheck="false">
+  </label>
+  <nav aria-label="窗口操作">
+    <div class="tools">
+      <a href="?action=shot" class="shot" title="保存截图" aria-label="保存截图"><svg viewBox="0 0 24 24"><path d="M3 6.5h4L9 4h6l2 2.5h4a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7.5a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>截图</a>
+      <a href="?action=mute" class="audio" title="静音或恢复声音" aria-label="切换静音"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z"/><path class="normal" d="M16 8q3 4 0 8M19 5q6 7 0 14"/><path class="alternate" d="m16 9 6 6m0-6-6 6"/></svg><span class="normal">声音</span><span class="alternate">已静音</span></a>
+      <a href="?action=panel" title="打开客户端设置" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>设置</a>
+      <a href="?action=mini" class="miniature" title="切换小窗或还原" aria-label="切换小窗"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg><span class="normal">小窗</span><span class="alternate">还原</span></a>
+      <a href="?action=full" class="full" title="进入或退出全屏" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path class="normal" d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><path class="alternate" d="M3 9h5V4m8 0v5h5M3 15h5v5m8 0v-5h5"/></svg><span class="normal">全屏</span><span class="alternate">退出全屏</span></a>
+      <a href="?action=pin" class="pin" title="切换窗口置顶" aria-label="切换置顶"><svg viewBox="0 0 24 24"><path d="M7 3h10M8 3v7l-3 3v2h14v-2l-3-3V3M12 15v7"/></svg>置顶</a>
+    </div>
+    <a href="?action=min" class="system" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg></a>
+    <a href="?action=zoom" class="system zoom" title="最大化或还原" aria-label="最大化或还原"><svg viewBox="0 0 24 24"><rect class="normal" x="4" y="4" width="16" height="16" rx="1"/><path class="alternate" d="M8 8V4h12v12h-4M4 8h12v12H4z"/></svg></a>
+    <a href="?action=close" class="system" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></a>
+  </nav>
+</header>
 </html>

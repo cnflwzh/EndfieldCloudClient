@@ -31,6 +31,7 @@ app.commandLine.appendSwitch('force-fieldtrials', trials + 'WebRTC-Video-H26xPac
 let main: BrowserWindow | null = null
 async function start() {
   const store = openConfig(app.getPath('userData'), smoke)
+  if (__LOCAL_TESTS__ && smoke && process.argv.includes('--hud-only')) store.save({showHud:true})
   const fixture = __LOCAL_TESTS__ && testMode ? pathToFileURL(join(app.getAppPath(), 'test', 'mock-webrtc.html')).href : null
   const { win, load, reportLoadFailure } = createWindow(store, fixture)
   main = win
@@ -46,8 +47,8 @@ async function start() {
     await runSmoke(win)
     await win.pageContents.loadURL('about:blank')
     console.log('[smoke] 回环与宿主行为断言通过。')
+    // Let window-all-closed quit after the page and GPU resources are released.
     win.close()
-    app.quit()
   } else await load().catch(reportLoadFailure)
 }
 function fatal(error: unknown) {

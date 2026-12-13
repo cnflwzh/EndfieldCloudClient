@@ -1,7 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { productName, homepage } from '../../package.json'
 import { join } from 'node:path'
-import type { Command } from '../shared'
+import type { Command, ClientConfig } from '../shared'
 import { defaultTarget, type ConfigStore } from './config'
 import { configureSession, guardNavigation, isClientPage, PARTITION } from './session'
 import { attachPointerInput } from './pointer-input'
@@ -9,26 +9,24 @@ import { attachDecoderProbe } from './decoder-probe'
 import { attachKeepAlive } from './keep-alive'
 import { createPageWindow } from './page-window'
 
-type ShortcutAction = Command | 'restore' | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-internals'
-// The first-run guide and the input handler use the same bindings.
-const shortcuts = new Map<string, readonly [ShortcutAction, string]>([
-  ['F12', ['panel', '打开或收起设置，可在里面开启性能 HUD']],
-  ['F11', ['fullscreen', '切换全屏与窗口模式']],
-  ['Alt+Enter', ['fullscreen', '切换全屏与窗口模式']],
-  ['Ctrl+Shift+R', ['restore', '确认后恢复官方入口并重新加载']],
-  ['Ctrl+F5', ['hard-reload', '强制刷新网页，当前串流会断开']],
-  ['Ctrl+Shift+G', ['gpu', '打开 GPU 诊断']],
-  ['Ctrl+Shift+W', ['webrtc-internals', '打开 WebRTC 诊断']],
-  ['Ctrl+Shift+Q', ['release', '释放鼠标并退出全屏']]
-])
+import { attachDesktop, desktopOptions } from './desktop'
+import { attachMedia } from './media'
+import { createUpdates } from './updates'
+import { attachInsights } from './insights'
+import type { Binding } from '../preferences'
 
-function shortcut(input: Electron.Input) {
+type ShortcutAction = Binding | 'release'
+function shortcuts(c:ClientConfig) {
+  const map = new Map<string,ShortcutAction>([['Alt+Enter','fullscreen'],['Ctrl+Shift+Q','release']])
+  for (const [name,key] of Object.entries(c.shortcuts)) map.set(key,name as Binding)
+  return map
+}
+function shortcut(input: Electron.Input, map:Map<string,ShortcutAction>) {
   if (input.meta || input.key === 'Escape') return
   const key = input.key.toUpperCase()
-  if (!input.control && !input.alt) return input.shift ? undefined : shortcuts.get(key)?.[0]
   const chord = (input.control ? 'Ctrl+' : '') + (input.shift ? 'Shift+' : '') +
     (input.alt ? 'Alt+' : '') + (key === 'ENTER' ? 'Enter' : key)
-  return shortcuts.get(chord)?.[0]
+  return map.get(chord)
 }
 
 /** Creates the game host and installs IPC before loading its initial URL. */
@@ -40,6 +38,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     width: 1280, height: 760, minWidth: 640, minHeight: 400, title: productName,
     icon: join(app.getAppPath(), 'assets', 'cloud-icon.png'),
     autoHideMenuBar: true, backgroundColor: '#000000', show: false, fullscreen: store.get().fullscreen,
+    ...desktopOptions(store.get()),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'), partition: PARTITION,
       backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false,
@@ -51,10 +50,14 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   win.setMenu(null)
   const { showAddressBars, hasPopup } = guardNavigation(win, activeConfig, fixtureUrl)
   win.once('ready-to-show', () => {
+    if (fixtureUrl && process.argv.includes('--hud-only')) return
     win.show()
     wc.focus()
     if (fixtureUrl || store.hasSeenShortcuts()) return
-    const lines = Array.from(shortcuts, ([keys, [, description]]) => keys + '　' + description)
+    const keys=store.get().shortcuts
+    const lines = [keys.panel+'　客户端设置和快捷键管理', keys.fullscreen+' 或 Alt+Enter　切换全屏',
+      keys.hud+'　性能 HUD',keys.mini+'　小窗',keys.shot+'　截图',keys.record+'　录像',
+      keys.restore+'　恢复官方入口', 'Ctrl+Shift+Q　释放鼠标并退出全屏']
     if (process.platform === 'win32') lines.push('Alt+F4　关闭客户端')
     void dialog.showMessageBox(win, {
       type: 'info', title: productName, message: '客户端快捷键',
@@ -74,11 +77,59 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   const bootstrap = (event: IpcMainEvent) => {
     event.returnValue = permitted(event) ? { ...store.get(), fullscreen: win.isFullScreen() } : null
   }
-  const releasePointer = attachPointerInput(win, authorize, () => store.get().fullscreenTakeover)
-  const configureKeepAlive = attachKeepAlive(win, permitted, hasPopup)
-  configureKeepAlive(store.get().keepAlive)
+  let streaming = false
+  let keymap = shortcuts(store.get())
+  const send = (command: Command) => { if (!wc.isDestroyed()) wc.send('game:command', command) }
+  const notify = (text:string) => { if (!wc.isDestroyed()) wc.send('game:notice',text) }
+  const pointer: ReturnType<typeof attachPointerInput> = attachPointerInput(win, authorize, ()=>desktop.isMini()?{...store.get(),fullscreenTakeover:false}:store.get(), locked=>desktop.locked(locked), ()=>idle.activity())
+  const releasePointer = pointer.release
+  const desktop = attachDesktop(win, store.get(), dispatch, ()=>{releasePointer();send('release')})
+  const idle = attachKeepAlive(win, permitted, hasPopup,pointer.held,()=>streaming)
+  idle.configure(store.get())
+  const insights = attachInsights(win,store.get,permitted,pointer.report)
+  const update = fixtureUrl ? async (_cmd:string)=>'测试环境已关闭更新' :
+    createUpdates(win,store.get,()=>streaming,notify)
+  attachMedia(win,authorize,store.get)
   attachDecoderProbe(win, authorize)
-  const send = (command: Command) => wc.send('game:command', command)
+  function background() {
+    if (!wc.isDestroyed()) wc.send('game:background',win.isMinimized()?'minimized':win.isFocused()?'active':'blur')
+  }
+  win.on('blur',background)
+  win.on('focus',background)
+  win.on('minimize',background)
+  win.on('restore',background)
+  wc.on('dom-ready',background)
+  function live(value:boolean) {
+    if (value===streaming) return
+    streaming=value
+    if (value) idle.restart()
+    else insights.end()
+    desktop.stream(value)
+  }
+  const stream = (event:IpcMainEvent,value:unknown)=>{
+    if (permitted(event) && typeof value==='boolean') live(value)
+  }
+  ipcMain.on('game:stream',stream)
+  wc.on('did-navigate',()=>live(false))
+  wc.on('render-process-gone',()=>live(false))
+  ipcMain.handle('game:control',async(event,op,payload)=>{
+    authorize(event)
+    switch(op) {
+      case 'info': return {version:app.getVersion(),screens:screen.getAllDisplays().map((d,i)=>({id:String(d.id),label:(d.label||'显示器 '+(i+1))+' · '+d.size.width+'×'+d.size.height}))}
+      case 'mini': dispatch('mini'); return ''
+      case 'input': return pointer.report()
+      case 'status': return {input:pointer.report(),idle:idle.status(),history:insights.totals()}
+      case 'clear': return insights.clear()
+      case 'report': return insights.exportReport(payload)
+      case 'update': if (['check','download','skip','releases','rollback'].includes(payload)) return update(payload); break
+      case 'reconnect': {
+        const result=await dialog.showMessageBox(win,{message:'重新加载游戏页面？',detail:'可能中断当前串流或需要重新排队。',buttons:['取消','重新连接'],cancelId:0,defaultId:0})
+        if(result.response===1 && permitted(event)){hardReloading=true;wc.reloadIgnoringCache()}
+        return ''
+      }
+    }
+    throw Error('不支持的客户端操作')
+  })
   // A shortcut can arrive between documents, before the new preload can receive IPC.
   // Remember toggle parity so two presses during one navigation cancel each other.
   let pendingPanel = false
@@ -141,14 +192,19 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     if (!store.get().fullscreenTakeover || typeof enabled !== 'boolean') throw Error('全屏请求无效')
     return setFullscreen(enabled)
   })
-  ipcMain.handle('game:save', (event, patch) => {
-    authorize(event)
+  function save(patch:Partial<ClientConfig>) {
     const next = store.save(patch)
+    keymap = shortcuts(next)
+    desktop.update(next)
     showAddressBars(next.showAddressBar)
-    configureKeepAlive(next.keepAlive)
+    idle.configure(next)
     if (!next.fullscreenTakeover) releasePointer()
     wc.send('game:config', next)
     return next
+  }
+  ipcMain.handle('game:save', (event, patch) => {
+    authorize(event)
+    return save(patch)
   })
   ipcMain.handle('game:reload', (event, currentPage) => {
     authorize(event)
@@ -203,10 +259,16 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   }
   // Pair each consumed keydown with its keyup, even if Ctrl is released first.
   const heldShortcuts = new Set<string>()
-  win.on('blur', () => heldShortcuts.clear())
+  let comparing = ''
+  win.on('blur', () => {
+    if (comparing) send('original-end')
+    comparing=''
+    heldShortcuts.clear()
+  })
   const onShortcut = (event: Electron.Event, input: Electron.Input) => {
     if (!win.isFocused() || input.key === 'Escape') return
     if (input.type === 'keyUp') {
+      if (comparing && comparing===input.code) {comparing='';send('original-end')}
       if (heldShortcuts.delete(input.code)) event.preventDefault()
       return
     }
@@ -217,11 +279,26 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     }
     // A lost keyup must not suppress the next physical press, including bare game F-keys.
     heldShortcuts.delete(input.code)
-    const action = shortcut(input)
+    const action = shortcut(input,keymap)
     if (!action) return
     heldShortcuts.add(input.code)
     event.preventDefault()
-    if (action === 'fullscreen') void setFullscreen(!win.isFullScreen()).catch(console.error)
+    if (action==='compare') comparing=input.code
+    dispatch(action)
+  }
+  function dispatch(action: ShortcutAction) {
+    if (win.isDestroyed()) return
+    const c=store.get()
+    if (desktop.isMini() && ['panel','fullscreen','release'].includes(action)) desktop.mini()
+    if (action==='mini') desktop.mini()
+    else if (action==='mute' || action==='pin' || action==='hud' || action==='idle') {
+      const key=({mute:'muted',pin:'alwaysOnTop',hud:'showHud',idle:'keepAlive'} as const)[action]
+      try {
+        save({[key]:!c[key]})
+        notify(({mute:'静音',pin:'置顶',hud:'性能 HUD',idle:'防断线'})[action]+(c[key]?'已关闭':'已开启'))
+      } catch { notify('保存失败') }
+    }
+    else if (action === 'fullscreen') void setFullscreen(!win.isFullScreen()).catch(console.error)
     else if (action === 'restore') {
       void dialog.showMessageBox(win, {
         type: 'question', message: '恢复官方游戏入口并重新加载？',
@@ -239,11 +316,13 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
       send('release')
       void setFullscreen(false).catch(console.error)
     } else if (controlsReady) { wc.focus(); send(action) }
-    else pendingPanel = !pendingPanel
+    else if (action==='panel') pendingPanel = !pendingPanel
   }
   wc.on('before-input-event', onShortcut)
   win.webContents.on('before-input-event', onShortcut)
   win.on('closed', () => {
+    ipcMain.removeListener('game:stream',stream)
+    ipcMain.removeHandler('game:control')
     ipcMain.removeListener('game:bootstrap', bootstrap)
     for (const channel of ['game:save', 'game:reload', 'game:fullscreen', 'game:diagnostic']) ipcMain.removeHandler(channel)
     for (const diagnostic of diagnostics.values()) if (!diagnostic.isDestroyed()) diagnostic.close()

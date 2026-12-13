@@ -63,7 +63,7 @@ export function configureSession(getConfig: () => ClientConfig, fixtureUrl: stri
   const prompting = new WeakSet<WebContents>()
   function permitted(contents: WebContents | null, permission: string, requestingUrl?: string): boolean {
     return !!contents && clientWindows.has(contents) && (gamePermissions.has(permission) ||
-      (permission === 'media' && !fixtureUrl && parseUrl(contents.getURL())?.origin === officialOrigin)) &&
+      ((permission === 'media' || permission === 'speaker-selection') && !fixtureUrl && parseUrl(contents.getURL())?.origin === officialOrigin)) &&
       isClientPage(contents.getURL(), getConfig(), fixtureUrl) &&
       !!requestingUrl && isClientPage(requestingUrl, getConfig(), fixtureUrl)
   }
@@ -171,7 +171,7 @@ export function guardNavigation(win: PageWindow, getConfig: () => ClientConfig, 
 
   attach(win)
   return {
-    showAddressBars(visible: boolean) { for (const page of windows) page.setAddressBarVisible(visible) },
+    showAddressBars(visible: boolean) { for (const page of windows) if (page !== win) page.setAddressBarVisible(visible) },
     hasPopup: () => windows.size > 1
   }
 }

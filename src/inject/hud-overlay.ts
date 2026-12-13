@@ -1,6 +1,11 @@
 import { resolutionSize, type ClientConfig, type HostActions } from "../shared";
 import type { createResolution } from "./resolution";
-import type { createRtc, StreamSample } from "./webrtc-hook";
+import { createMedia } from "./media";
+import { createTelemetry } from "./telemetry";
+import { sharpening } from "../preferences";
+import { mountSettings } from "./settings";
+import type { Background, Command } from "../shared";
+import type { createRtc } from "./webrtc-hook";
 import { overlayStyle } from "./overlay-style";
 import { createVideoFilter, qualityDefaults, type QualityKey } from "./video-filter";
 
@@ -26,16 +31,12 @@ function button(id: string, text: string, handle: () => void) {
   return node;
 }
 
-function metric(value: number | null, digits = 0) {
-  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
-}
-
 /**
  * Mount the closed, click-through client overlay in the game document. The caller supplies
  * the initial config, its RTC watcher and narrow host actions. Returned toggles handle host
  * shortcuts and update() accepts committed settings from the main process.
  */
-export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof createRtc>, actions: Pick<HostActions, "save" | "reload" | "diagnostic">,
+export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof createRtc>, actions: HostActions,
   panelVisibility: (open: boolean) => void, resolution: ReturnType<typeof createResolution>) {
   const host = el("div");
   host.id = "endfield-client-overlay";
@@ -56,10 +57,45 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   panel.tabIndex = -1;
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-labelledby", "settings-title");
-  shadow.append(hud, panel);
+  const toast = el("div");
+  toast.id = "toast";
+  toast.hidden = true;
+  toast.setAttribute("role","status");
+  let timeout: number | undefined;
+  function notify(text: string) {
+    if (!text) return;
+    toast.textContent = text;
+    toast.hidden = false;
+    visibility();
+    clearTimeout(timeout);
+    timeout = window.setTimeout(() => {toast.hidden = true; visibility();}, 4000);
+  }
+  const mouse = el("div");
+  mouse.hidden = true;
+  mouse.style.cssText = "position:fixed;bottom:12%;left:50%;transform:translateX(-50%);padding:6px 10px;white-space:pre;background:#09121dde;color:white;font:12px/1.45 monospace";
+  shadow.append(hud, panel, toast, mouse);
+  let inputTimer: number | undefined;
+  function showInput(enabled:boolean) {
+    if (enabled === (inputTimer !== undefined)) return;
+    if (enabled) {
+      inputTimer = window.setInterval(async () => {
+        if (!panel.hidden || document.hidden) return;
+        const report = await actions.control("input").catch(() => "");
+        if (inputTimer === undefined || !panel.hidden) return;
+        mouse.textContent = report.split("\n").slice(0,3).join("\n");
+        mouse.hidden = !report;
+        visibility();
+      }, 1000);
+    } else {
+      window.clearInterval(inputTimer);
+      inputTimer = undefined;
+      mouse.hidden = true;
+      visibility();
+    }
+  }
   let previousFocus: HTMLElement | null = null;
   function visibility(raise = false) {
-    const visible = !hud.hidden || !panel.hidden;
+    const visible = !mouse.hidden || !hud.hidden || !panel.hidden || !toast.hidden;
     host.style.setProperty("display", visible ? "block" : "none", "important");
     // Game popovers and native fullscreen can both outrank the largest CSS z-index.
     if (host.isConnected && visible) {
@@ -90,34 +126,12 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   new MutationObserver(mount).observe(document, { childList: true });
   mount();
 
-  function renderHud(sample: StreamSample | null) {
-    hud.replaceChildren();
-    function field(text: string, level?: string) {
-      const node = el("span", text);
-      if (level) node.className = level;
-      hud.append(node);
-    }
-    if (!sample) { field("等待视频流…"); return; }
-    if (sample.stalled) { field("视频流停滞 · 等待新帧", "warn"); return; }
-    field(sample.codec || "—");
-    const decoder = sample.decoder;
-    const soft = sample.hardware === false;
-    const state = soft ? "SW 软解" : sample.hardware === true ? "HW 硬解" : "硬解未知";
-    field(decoder ? state + " · " + decoder : state, soft ? "warn" : undefined);
-    field("实收 " + metric(sample.width) + "×" + metric(sample.height) + " @ " + metric(sample.fps) + "fps");
-    field(metric(sample.mbps, 1) + " Mbps");
-    field("RTT " + metric(sample.rttMs) + "ms");
-    const decode = sample.decodeMs ?? 0;
-    field("解码 " + metric(sample.decodeMs, 1) + "ms", decode > 16.7 ? "bad" : decode > 10 ? "warn" : undefined);
-    field("缓冲 " + metric(sample.bufferMs, 1) + "ms");
-    field("丢包 " + metric(sample.lossPct, 1) + "%");
-  }
   function setHud(visible: boolean) {
     if (hud.hidden === !visible) return;
     hud.hidden = !visible;
-    if (!hud.hidden) renderHud(null);
+
     visibility();
-    rtc.watch(hud.hidden ? null : renderHud);
+
   }
 
   const title = el("h2", "客户端设置");
@@ -127,17 +141,6 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   const header = el("header");
   header.append(title, close);
   panel.append(header);
-  function section(id: string, text: string) {
-    const group = el("details");
-    group.name = "client-settings";
-    const summary = el("summary", text);
-    summary.id = id;
-    const body = el("div");
-    body.className = "section-body";
-    group.append(summary, body);
-    panel.append(group);
-    return body;
-  }
   const notice = el("p");
   notice.id = "notice";
   notice.setAttribute("role", "status");
@@ -147,6 +150,16 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   const filterStatus = el("p");
   filterStatus.id = "filter-status";
   const applyQuality = createVideoFilter(text => { filterStatus.textContent = text; });
+  const media = createMedia(config,actions,notify);
+  const telemetry = createTelemetry(config,rtc,hud,notify,live=>actions.stream(live),()=>applyQuality.metrics(),actions);
+  let state:Background = 'active';
+  function background(next:Background) {
+    state = next;
+    const eco = saved.energy === 'eco' ? state !== 'active' : saved.energy === 'balanced' && state === 'minimized';
+    media.background(next);
+    telemetry.background(eco);
+    applyQuality.background(eco);
+  }
   let saved = config;
   let inflight: ConfigPatch = {};
   let pending: ConfigPatch = {};
@@ -156,7 +169,8 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     const next = effective();
     for (const [key, input, output] of sliders) {
       input.value = String(next[key]);
-      output.value = next[key] + "%";
+      const auto = key === "sharpen" && !next.sharpen && sharpening(next.upscale, 0);
+      output.value = auto ? "自动" + auto : next[key] + "%";
     }
     for (const [value, control] of codecButtons) control.setAttribute("aria-pressed", String(value === next.codec));
     if (displayedResolution !== next.resolution) {
@@ -166,10 +180,12 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       heightInput.value = size ? String(size.height) : "";
       for (const [value, control] of sizeButtons) control.setAttribute("aria-pressed", String(value === next.resolution));
     }
-    latency.checked = next.lowLatency;
+    settings.sync(next);
+    showInput(next.inputDiagnostics && panel.hidden);
     hudSetting.checked = next.showHud;
     addressBar.checked = next.showAddressBar;
     keepAlive.checked = next.keepAlive;
+    keepAliveHint.hidden = !next.keepAlive;
     setHud(next.showHud);
     takeover.checked = next.fullscreenTakeover;
     if (shadow.activeElement !== target) target.value = next.targetUrl;
@@ -203,8 +219,8 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     sync();
     return flush();
   }
-  const game = section("group-game", "游戏与窗口");
-  const picture = section("group-picture", "画质增强");
+  const game = el("div");
+  const picture = el("div");
   const sliders: Array<[QualityKey, HTMLInputElement, HTMLOutputElement]> = [];
   const qualityNames: Array<[QualityKey, string]> = [
     ["sharpen", "锐化"], ["contrast", "对比度"], ["saturation", "饱和度"], ["brightness", "亮度"],
@@ -231,9 +247,9 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     row.append(label(name, key), input, output);
     picture.append(row);
   }
-  picture.append(filterStatus, button("reset", "恢复默认画质", () => { void persist(qualityDefaults); }));
+  picture.append(filterStatus, button("reset", "恢复默认画质", () => { void persist({ ...qualityDefaults,gamma:100,temperature:0,shadows:0,highlights:0,upscale:"native",fit:"original" }); }));
 
-  const stream = section("group-stream", "编码与延迟");
+  const stream = el("div");
   function row(parent: HTMLElement, text: string, control: HTMLElement) {
     const wrap = el("div");
     wrap.className = "row";
@@ -285,16 +301,18 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     row(parent, name, input);
     return input;
   }
-  const latency = checkbox(stream, "lowLatency", "极速零缓冲");
+
   const hudSetting = checkbox(game, "showHud", "显示性能 HUD");
-  const addressBar = checkbox(game, "showAddressBar", "显示当前地址栏");
-  const takeover = checkbox(game, "fullscreenTakeover", "窗口接管全屏");
+  const layout = el("div");
+  const addressBar = checkbox(layout, "showAddressBar", "显示当前地址栏");
+  const takeover = checkbox(layout, "fullscreenTakeover", "窗口接管全屏");
   const keepAlive = checkbox(game, "keepAlive", "防断线");
-  const keepAliveHint = el("p", "串流期间每 5 分钟按一次空格，可能触发游戏内动作。");
+  const keepAliveHint = el("p", "防断线会定时发送空格，可能触发游戏动作。");
   keepAliveHint.id = "keep-alive-hint";
   keepAlive.setAttribute("aria-describedby", keepAliveHint.id);
+  const idleOptions = el("div");
   game.append(keepAliveHint);
-  const dimensions = section("group-resolution", "请求串流分辨率");
+  const dimensions = el("div");
   const presets = el("div");
   presets.id = "resolution-presets";
   const sizeButtons = new Map<string, HTMLButtonElement>();
@@ -328,7 +346,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   sizeStatus.id = "resolution-status";
   sizeStatus.setAttribute("role", "status");
   dimensions.append(presets, custom, sizeStatus);
-  const endpoint = section("group-endpoint", "游戏入口");
+  const endpoint = el("div");
   const target = el("input");
   target.id = "targetUrl";
   target.type = "url";
@@ -362,20 +380,39 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   address.className = "endpoint";
   address.append(target, button("reload", "重载", () => { void reload(); }));
   endpoint.append(address);
-  const diagnostics = section("group-diagnostics", "开发与诊断");
+  const diagnostics = el("div");
   const tools = [["devtools", "开发者工具"], ["gpu", "GPU 诊断"], ["webrtc-internals", "WebRTC 诊断"]] as const;
-  diagnostics.classList.add("diagnostics");
   for (const [tool, name] of tools) {
     diagnostics.append(button("open-" + tool, name, () => {
       void actions.diagnostic(tool).catch(() => { notice.textContent = "无法打开" + name; });
     }));
   }
+  function command(cmd:Command) {
+    if (cmd === 'panel' && !panel.hidden) togglePanel();
+    if (cmd === "compare" || cmd === "original-end") applyQuality.compare(cmd === "compare");
+    if (cmd === "shot" || cmd === "record" || cmd === "replay") {
+      if (cmd === "shot" && !panel.hidden) togglePanel();
+      void media.command(cmd);
+    }
+  }
+  const settings = mountSettings({panel,game,picture,stream,dimensions,endpoint,diagnostics,layout,idleOptions,actions,telemetry,media,
+    command,notify,effective,persist,flush,
+    preview(patch) {
+      Object.assign(pending,patch);
+      sync();
+      clearTimeout(saveTimer);
+      saveTimer=window.setTimeout(flush,200);
+    }
+  });
   panel.append(notice);
   function togglePanel() {
     panel.hidden = !panel.hidden;
+    showInput(effective().inputDiagnostics && panel.hidden);
     if (!panel.hidden) {
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       panelVisibility(true);
+      telemetry.panel(true);
+      settings.open(true);
       showCodecs();
       rtc.onNegotiation(showCodecs);
       resolution.watch(text => { sizeStatus.textContent = text; });
@@ -391,6 +428,8 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       rtc.onNegotiation(null);
       resolution.watch(null);
       panelVisibility(false);
+      telemetry.panel(false);
+      settings.open(false);
       visibility();
       if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
     }
@@ -403,5 +442,14 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     });
   }
   sync();
-  return { togglePanel, panelOpen: () => !panel.hidden, update(next: ClientConfig) { saved = next; sync(); } };
+  return { togglePanel, command, background, notify, panelOpen: () => !panel.hidden,
+    update(next: ClientConfig) {
+      const energyChanged = saved.energy !== next.energy;
+      saved = next;
+      sync();
+      media.update(next);
+      telemetry.update(next);
+      if (energyChanged) background(state);
+    }
+  };
 }

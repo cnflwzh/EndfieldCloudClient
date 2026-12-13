@@ -2,8 +2,11 @@ import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync, copyFil
 import { join } from 'node:path'
 import { CODECS, resolutionSize, type ClientConfig } from '../shared'
 
+import { preferences, validPreference } from '../preferences'
+
 export const defaultTarget = 'https://endfield.hypergryph.com/cloud'
 const defaults: ClientConfig = {
+  ...preferences,
   targetUrl: defaultTarget,
   codec: 'auto',
   resolution: 'auto',
@@ -20,7 +23,10 @@ function checkedPatch(data: unknown, fromFile: boolean): Partial<ClientConfig> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('配置必须是 JSON 对象')
   const patch: Partial<ClientConfig> = {}
   for (const [key, value] of Object.entries(data)) {
-    if (key === 'targetUrl' && typeof value === 'string' && value.length <= 4096) {
+    if (Object.hasOwn(preferences,key)) {
+      if (!validPreference(key,value)) throw Error('无效设置项 ' + key)
+      Object.assign(patch, { [key]: value })
+    } else if (key === 'targetUrl' && typeof value === 'string' && value.length <= 4096) {
       const url = new URL(value)
       if (url.protocol !== 'https:' || url.username || url.password) throw Error('请输入不含账号或密码的 HTTPS 游戏地址')
       if (url.href.length > 4096) throw Error('规范化后的游戏地址过长')
@@ -65,6 +71,7 @@ export function openConfig(directory: string, smoke: boolean) {
         try { Object.assign(value, checkedPatch({ [key]: field }, true)) }
         catch { invalid.push(key) }
       }
+      if (!Object.hasOwn(stored, 'latencyMode')) value.latencyMode = value.lowLatency ? 'fast' : 'auto'
       shortcutsSeen = stored.shortcutsSeen === true
       // Keep the valid fields even when a legacy URL exceeds the normalized limit.
       if (invalid.length) throw Error('已恢复无效设置项 ' + invalid.join('、'))

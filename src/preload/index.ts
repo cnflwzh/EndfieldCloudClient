@@ -9,6 +9,10 @@ if (process.isMainFrame && location.href !== 'about:blank') {
   const config: ClientConfig | null = ipcRenderer.sendSync('game:bootstrap')
   if (config) {
     const actions: HostActions = {
+      media: (op, payload) => ipcRenderer.invoke('game:media', op, payload),
+      history: (...args) => ipcRenderer.send('game:history', ...args),
+      stream: live => ipcRenderer.send('game:stream', live),
+      control: (op, payload) => ipcRenderer.invoke('game:control', op, payload),
       diagnostic: target => ipcRenderer.invoke('game:diagnostic', target),
       probeDecoder: stream => ipcRenderer.invoke('game:decoder', stream),
       nativePointer: process.platform === 'win32',
@@ -19,6 +23,8 @@ if (process.isMainFrame && location.href !== 'about:blank') {
       fullscreen: enabled => ipcRenderer.invoke('game:fullscreen', enabled)
     }
     const page: PageController = contextBridge.executeInMainWorld({ func: installGame, args: [config, actions] })
+    ipcRenderer.on('game:background', (_e, state) => page.background(state))
+    ipcRenderer.on('game:notice', (_e, text) => page.notify(text))
     // The host owns the clock. Only the current document can acknowledge a tick.
     ipcRenderer.on('game:keep-alive-tick', (_event, tick: number) => {
       void page.canSendKeepAlive().then(ready => {

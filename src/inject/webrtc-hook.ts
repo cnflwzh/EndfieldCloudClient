@@ -1,6 +1,6 @@
 import type { ClientConfig, HostActions } from '../shared'
 import { receivePreference, remoteVideoCodecs, reorderVideoPayloads } from './codec-preference'
-import { createStatsWatcher } from './rtc-stats'
+import { createStatsWatcher, type StreamSample } from './rtc-stats'
 export type { StreamSample } from './rtc-stats'
 
 const hints = ['playoutDelayHint', 'jitterBufferTarget'] as const
@@ -11,14 +11,19 @@ type AdjustableReceiver = RTCRtpReceiver & HintValues
 /** Install once at document start. Changes to low latency apply to live receivers; codec changes take effect at negotiation. */
 export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder']) {
   const Native = window.RTCPeerConnection
-  let lowLatency = config.lowLatency
+  let latencyMode = config.latencyMode
+  let adaptiveMs = 15
+  let rough = 0, stable = 0, adjustedAt = 0
+  const targetMs = () => latencyMode === 'auto' ? null : latencyMode === 'fast' ? 0 :
+    latencyMode === 'balanced' ? 25 : adaptiveMs
   let codec = config.codec
   let preference = receivePreference(codec)
-  const savedHints = new WeakMap<RTCRtpReceiver, HintValues>()
+  const savedHints = new WeakMap<RTCRtpReceiver, { original: HintValues; applied: HintValues }>()
   const edited = new WeakSet<RTCRtpTransceiver>()
   const connections = new Set<WeakRef<RTCPeerConnection>>()
   const collected = new FinalizationRegistry<WeakRef<RTCPeerConnection>>(ref => { connections.delete(ref) })
   let onNegotiation: (() => void) | null = null
+  let onStreamState: (() => void) | undefined
 
   function peers(): RTCPeerConnection[] {
     const list: RTCPeerConnection[] = []
@@ -32,16 +37,20 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
 
   function tune(receiver: AdjustableReceiver): void {
     if (receiver.track?.kind !== 'video') return
+    const delay = targetMs()
     const saved = savedHints.get(receiver)
-    if (!lowLatency && !saved) return
-    const original = saved ?? {}
+    if (delay === null && !saved) return
+    const { original, applied } = saved ?? { original: {} as HintValues, applied: {} as HintValues }
     for (const key of hints) {
       if (!(key in receiver)) continue
       try {
-        if (lowLatency) {
-          if (!(key in original)) original[key] = receiver[key] ?? null
-          if (receiver[key] !== 0) receiver[key] = 0
-        } else if (key in original && receiver[key] === 0) {
+        if (delay !== null) {
+          // Chrome's legacy playout hint is in seconds. jitterBufferTarget is in ms.
+          const value = key === 'playoutDelayHint' ? delay / 1000 : delay
+          if (!(key in original) || receiver[key] !== applied[key]) original[key] = receiver[key] ?? null
+          if (receiver[key] !== value) receiver[key] = value
+          applied[key] = receiver[key]
+        } else if (key in original && receiver[key] === applied[key]) {
           // Restore what the game selected before our override, including the UA default (null).
           receiver[key] = original[key] ?? null
         }
@@ -49,8 +58,29 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
         // Experimental setters can be exposed but rejected on a particular platform.
       }
     }
-    if (lowLatency) savedHints.set(receiver, original)
+    if (delay !== null) savedHints.set(receiver, { original, applied })
     else savedHints.delete(receiver)
+  }
+
+  function retune() {
+    for (const peer of peers()) peer.getReceivers()
+  }
+
+  function adapt(sample: StreamSample | null) {
+    if (latencyMode !== 'adaptive') return
+    if (!sample || sample.stalled) { rough = stable = 0; return }
+    const unstable = (sample.jitterMs ?? 0) >= 15 || (sample.lossPct ?? 0) >= 1 || !!sample.newFreezes
+    rough = unstable ? rough + 1 : 0
+    stable = !unstable && sample.advancing && sample.jitterMs !== null && sample.jitterMs < 8 ? stable + 1 : 0
+    const now = performance.now()
+    if (now - adjustedAt < 5000) return
+    // Back off quickly under sustained pressure, reclaim latency conservatively.
+    const next = rough >= 3 ? Math.min(80, adaptiveMs + 10) : stable >= 15 ? Math.max(0, adaptiveMs - 5) : adaptiveMs
+    if (next === adaptiveMs) return
+    adaptiveMs = next
+    adjustedAt = now
+    rough = stable = 0
+    retune()
   }
 
   function applyPreference(tx: RTCRtpTransceiver): boolean {
@@ -88,8 +118,13 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
     connections.add(ref)
     collected.register(peer, ref, ref)
     peer.addEventListener('signalingstatechange', () => onNegotiation?.())
-    peer.addEventListener('connectionstatechange', () => onNegotiation?.())
-    peer.addEventListener('track', event => tune(event.receiver))
+    peer.addEventListener('connectionstatechange', () => { onNegotiation?.(); onStreamState?.() })
+    peer.addEventListener('track', event => {
+      tune(event.receiver)
+      if (event.track.kind !== 'video') return
+      for (const name of ['mute', 'unmute', 'ended']) event.track.addEventListener(name, () => onStreamState?.())
+      onStreamState?.()
+    })
     peer.getReceivers = new Proxy(peer.getReceivers, {
       apply(target, self, args) {
         const receivers = Reflect.apply(target, self, args)
@@ -103,6 +138,7 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
         if (self === peer) {
           collected.unregister(ref)
           connections.delete(ref)
+          onStreamState?.()
         }
         return result
       }
@@ -192,9 +228,22 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
         codec = next.codec
         preference = receivePreference(codec)
       }
-      if (lowLatency === next.lowLatency) return
-      lowLatency = next.lowLatency
-      for (const peer of peers()) peer.getReceivers()
+      if (latencyMode === next.latencyMode) return
+      latencyMode = next.latencyMode
+      adaptiveMs = 15
+      rough = stable = adjustedAt = 0
+      retune()
+    },
+    adapt, targetMs,
+    onStreamState(listener: () => void) { onStreamState = listener },
+    interrupted() {
+      return peers().some(peer => peer.getTransceivers().some(tx => {
+        const track = tx.receiver.track
+        if (track.kind !== 'video') return false
+        if (peer.connectionState === 'disconnected' || peer.connectionState === 'failed') return true
+        return peer.connectionState === 'connected' && track.readyState === 'live' && track.muted &&
+          (tx.currentDirection === 'recvonly' || tx.currentDirection === 'sendrecv')
+      }))
     },
     onNegotiation(listener: (() => void) | null) { onNegotiation = listener },
     codecStatus() {
