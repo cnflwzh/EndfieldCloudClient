@@ -162,6 +162,26 @@ export function createRtc(config: ClientConfig, probe: HostActions['probeDecoder
   }
 
   return {
+    // Sample only at a keep-alive tick, without leaving the HUD sampler running.
+    async videoProgressing(): Promise<boolean> {
+      const active = peers().filter(peer => peer.connectionState === 'connected')
+      if (!active.length) return false
+      const progress = await Promise.all(active.map(async peer => {
+        try {
+          const before = await peer.getStats()
+          await new Promise(resolve => window.setTimeout(resolve, 500))
+          const after = await peer.getStats()
+          let advancing = false
+          after.forEach(row => {
+            if (row.type !== 'inbound-rtp' || row.kind !== 'video') return
+            const last = before.get(row.id)
+            if (last && last.ssrc === row.ssrc && row.framesDecoded > last.framesDecoded) advancing = true
+          })
+          return advancing && peer.connectionState === 'connected'
+        } catch { return false }
+      }))
+      return progress.some(Boolean)
+    },
     receivingVideo(): boolean {
       return peers().some(peer => peer.connectionState === 'connected' && peer.getTransceivers().some(tx =>
         (tx.currentDirection === 'recvonly' || tx.currentDirection === 'sendrecv') &&

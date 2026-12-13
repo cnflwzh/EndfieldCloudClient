@@ -4,7 +4,7 @@ import { BrowserWindow, ipcMain, type IpcMainEvent } from 'electron'
 const intervalMs = 5 * 60_000
 
 /** Start or stop a five-minute clock for this game window. Closing the window disposes the clock and IPC. */
-export function attachKeepAlive(win: PageWindow, permitted: (event: IpcMainEvent) => boolean) {
+export function attachKeepAlive(win: PageWindow, permitted: (event: IpcMainEvent) => boolean, hasPopup: () => boolean) {
   const contents = win.pageContents
   let timer: NodeJS.Timeout | undefined
   let sequence = 0
@@ -21,7 +21,7 @@ export function attachKeepAlive(win: PageWindow, permitted: (event: IpcMainEvent
   win.on('blur', () => { spaceHeld = false })
   function eligible() {
     const focused = BrowserWindow.getFocusedWindow()
-    return !contents.isDestroyed() && win.isEnabled() && !contents.isLoadingMainFrame() && !spaceHeld && (!focused || focused === win)
+    return !hasPopup() && !contents.isDestroyed() && win.isEnabled() && !contents.isLoadingMainFrame() && !spaceHeld && (!focused || focused === win)
   }
   const ready = async (event: IpcMainEvent, tick: unknown) => {
     if (!pending || tick !== pending || !permitted(event)) return
@@ -32,13 +32,19 @@ export function attachKeepAlive(win: PageWindow, permitted: (event: IpcMainEvent
     const debuggerApi = contents.debugger
     const key = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }
     let attachedHere = false
+    let pressed = false
     try {
       if (!debuggerApi.isAttached()) { debuggerApi.attach(); attachedHere = true }
       await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+      pressed = true
       await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+      pressed = false
     } catch {
       if (!contents.isDestroyed()) console.warn('本次防断线按键未能送达')
     } finally {
+      if (pressed && !contents.isDestroyed() && debuggerApi.isAttached()) {
+        await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key }).catch(() => {})
+      }
       if (attachedHere && !contents.isDestroyed() && debuggerApi.isAttached()) debuggerApi.detach()
     }
   }

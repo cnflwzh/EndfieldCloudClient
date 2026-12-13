@@ -21,7 +21,9 @@ if (process.isMainFrame && location.href !== 'about:blank') {
     const page: PageController = contextBridge.executeInMainWorld({ func: installGame, args: [config, actions] })
     // The host owns the clock. Only the current document can acknowledge a tick.
     ipcRenderer.on('game:keep-alive-tick', (_event, tick: number) => {
-      if (page.canSendKeepAlive()) ipcRenderer.send('game:keep-alive-ready', tick)
+      void page.canSendKeepAlive().then(ready => {
+        if (ready) ipcRenderer.send('game:keep-alive-ready', tick)
+      }).catch(() => {})
     })
     ipcRenderer.on('game:pointer-released', () => page.pointerReleased())
     ipcRenderer.on('game:command', (_event, command: Command) => page.command(command))

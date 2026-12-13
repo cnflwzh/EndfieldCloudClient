@@ -19,6 +19,7 @@ export function createPageWindow(options: BrowserWindowConstructorOptions & { we
   let visible = initialBar
   let ready = false
   let closing = false
+  let closeTimer: NodeJS.Timeout | undefined
   function layout() {
     const { width, height } = win.contentView.getBounds()
     const y = visible ? Math.min(barHeight, height) : 0
@@ -66,11 +67,17 @@ export function createPageWindow(options: BrowserWindowConstructorOptions & { we
   win.on('close', event => {
     if (page.isDestroyed()) return
     event.preventDefault()
-    if (!closing) { closing = true; page.close({ waitForBeforeUnload: true }) }
+    if (closing) return
+    closing = true
+    closeTimer = setTimeout(() => { if (!win.isDestroyed()) win.destroy() }, 3000).unref()
+    page.close({ waitForBeforeUnload: true })
   })
   page.on('will-prevent-unload', event => { if (closing) event.preventDefault() })
   page.once('destroyed', () => { if (!win.isDestroyed()) win.destroy() })
-  win.once('closed', () => { if (!page.isDestroyed()) page.close() })
+  win.once('closed', () => {
+    clearTimeout(closeTimer)
+    if (!page.isDestroyed()) page.close()
+  })
   return Object.assign(win, {
     pageContents: page, setAddressBarVisible,
     getPageBounds() {

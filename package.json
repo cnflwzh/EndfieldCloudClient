@@ -1,12 +1,15 @@
 {
   "name": "endfield-cloud-community-client",
   "productName": "云终末地第三方客户端",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "description": "用于《云·终末地》官方网页版的第三方桌面串流客户端",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/cnflwzh/EndfieldCloudClient",
-  "repository": { "type": "git", "url": "https://github.com/cnflwzh/EndfieldCloudClient.git" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cnflwzh/EndfieldCloudClient.git"
+  },
   "author": "Endfield Cloud Client contributors",
   "main": "dist/main.cjs",
   "engines": {
@@ -18,8 +21,8 @@
     "build": "node scripts/build.mjs",
     "prestart": "node scripts/prepare-electron.mjs",
     "start": "npm run build && electron .",
-    "test:local": "npm run build && electron . --test",
-    "smoke": "npm run build && node scripts/smoke.mjs",
+    "test:local": "npm run build -- --local-tests && electron . --test",
+    "smoke": "npm run build -- --local-tests && node scripts/smoke.mjs",
     "pack": "npm run build && electron-builder --dir --publish never",
     "dist": "npm run build && electron-builder --publish never"
   },
@@ -42,7 +45,6 @@
       "assets/address-bar.html",
       "LICENSE",
       "NOTICE.md",
-      "test/mock-webrtc.html",
       "package.json",
       "!node_modules/koffi/{doc,lib,vendor}/**/*",
       "!node_modules/koffi/src/**/*.{cc,hh,h,inc,def,asm,S}",
@@ -65,7 +67,9 @@
       "createStartMenuShortcut": false,
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "installerLanguages": ["zh_CN"],
+      "installerLanguages": [
+        "zh_CN"
+      ],
       "license": "build/disclaimer.txt",
       "uninstallDisplayName": "${productName}",
       "artifactName": "${productName} 安装程序 ${version}.${ext}"

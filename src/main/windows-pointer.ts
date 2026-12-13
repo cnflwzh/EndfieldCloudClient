@@ -3,7 +3,6 @@ import { screen } from 'electron'
 
 const WM_INPUT = 0x00ff
 const RID_INPUT = 0x10000003
-const RID_HEADER = 0x10000005
 const UINT_ERROR = 0xffffffff
 
 function loadUser32() {
@@ -120,14 +119,13 @@ export function createWindowsPointer(
       const header = 8 + 2 * handle.length
       const data = Buffer.alloc(header + 24), size = Buffer.alloc(4)
       win.hookWindowMessage(WM_INPUT, (wParam, lParam) => {
-        // RIM_INPUT is the foreground message. Inspect only the header until we
-        // know this is a mouse (other registrations might target the same HWND).
+        // Fetch header and payload together. Oversized HID packets fail the length
+        // check, and only mouse payloads with a complete RAWMOUSE are decoded.
         if (!restore || wParam.readUInt32LE() !== 0 || BigInt(native.foreground()) !== hwnd) return
         const raw = pointer(lParam)
-        size.writeUInt32LE(header)
-        if (native.input(raw, RID_HEADER, data, size, header) !== header || data.readUInt32LE() !== 0) return
         size.writeUInt32LE(data.length)
-        if (native.input(raw, RID_INPUT, data, size, header) !== data.length || (data.readUInt16LE(header) & 1)) return
+        if (native.input(raw, RID_INPUT, data, size, header) !== data.length ||
+            data.readUInt32LE() !== 0 || (data.readUInt16LE(header) & 1)) return
         const dx = data.readInt32LE(header + 12), dy = data.readInt32LE(header + 16)
         if (dx || dy) onMove(dx, dy)
       })

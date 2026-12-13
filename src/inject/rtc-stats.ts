@@ -2,6 +2,8 @@ import type { DecoderInfo, DecoderStream, HostActions } from '../shared'
 
 /** A snapshot of the most active incoming video stream. Unknown and first-interval values are null. */
 export interface StreamSample {
+  stalled: boolean
+  advancing: boolean
   codec: string
   decoder: string
   hardware: boolean | null
@@ -60,6 +62,8 @@ function measure(report: RTCStatsReport, current: Inbound, previous?: Inbound): 
     ? Math.max(0, current.packetsLost - previous.packetsLost) : null
   const codec = current.codecId && report.get(current.codecId)
   return {
+    stalled: false,
+    advancing: frames != null ? frames > 0 : (delta(current.bytesReceived, previous?.bytesReceived) ?? 0) > 0,
     codec: codec?.mimeType?.split('/')[1]?.toUpperCase() ?? '—',
     decoder: current.decoderImplementation || '',
     hardware: hardwareDecoder(current.decoderImplementation ?? '', current.powerEfficientDecoder),
@@ -77,8 +81,8 @@ function measure(report: RTCStatsReport, current: Inbound, previous?: Inbound): 
 }
 
 function selectStream(samples: StreamSample[]): StreamSample | null {
-  // Prefer a stream receiving data now, then choose the largest active layer.
-  const rank = (s: StreamSample) => (s.mbps != null && s.mbps > 0 ? 1e12 : 0) + (s.width ?? 0) * (s.height ?? 0)
+  // Prefer progressing frames over an old high-resolution layer or a stalled decoder.
+  const rank = (s: StreamSample) => (s.advancing ? 2e12 : s.stalled ? 0 : 1e12) + (s.width ?? 0) * (s.height ?? 0)
   return samples.reduce<StreamSample | null>((best, s) => !best || rank(s) > rank(best) ? s : best, null)
 }
 
@@ -113,7 +117,7 @@ export function createStatsWatcher(peers: () => RTCPeerConnection[], probe: Host
         probing = false
       })
     }
-    const history = new WeakMap<RTCPeerConnection, Map<string, Inbound>>()
+    const history = new WeakMap<RTCPeerConnection, Map<string, { row: Inbound; lastProgress: number }>>()
     let busy = false
     const collect = async () => {
       if (busy || token !== generation) return
@@ -125,14 +129,18 @@ export function createStatsWatcher(peers: () => RTCPeerConnection[], probe: Host
             const report = await pc.getStats()
             if (token !== generation) return streams
             const previous = history.get(pc)
-            const next = new Map<string, Inbound>()
+            const next = new Map<string, { row: Inbound; lastProgress: number }>()
+            const now = performance.now()
             report.forEach(row => {
               if (row.type !== 'inbound-rtp' || row.kind !== 'video') return
               const stream: Inbound = row
-              const last = previous?.get(stream.id)
-              const comparable = last && last.ssrc === stream.ssrc && last.timestamp < stream.timestamp
-              streams.push(measure(report, stream, comparable ? last : undefined))
-              next.set(stream.id, stream)
+              const prior = previous?.get(stream.id)
+              const last = prior && prior.row.ssrc === stream.ssrc ? prior.row : undefined
+              const sample = measure(report, stream, last && last.timestamp < stream.timestamp ? last : undefined)
+              const lastProgress = !prior || !last || sample.advancing ? now : prior.lastProgress
+              sample.stalled = now - lastProgress >= 3000
+              streams.push(sample)
+              next.set(stream.id, { row: stream, lastProgress })
             })
             history.set(pc, next)
           } catch {
@@ -143,7 +151,7 @@ export function createStatsWatcher(peers: () => RTCPeerConnection[], probe: Host
         }))
         if (token === generation) {
           const active = selectStream(perPeer.flat())
-          if (active) annotate(active)
+          if (active && !active.stalled) annotate(active)
           listener(active)
         }
       } finally {

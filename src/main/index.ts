@@ -5,13 +5,13 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openConfig } from './config'
 import { createWindow } from './window'
-import { runSmoke } from '../test/smoke'
+declare const __LOCAL_TESTS__: boolean
 
-const testMode = process.argv.includes('--test')
-const smoke = testMode && process.argv.includes('--smoke')
+const testMode = __LOCAL_TESTS__ && !app.isPackaged && process.argv.includes('--test')
+const smoke = __LOCAL_TESTS__ && testMode && process.argv.includes('--smoke')
 // Keep the profile and single-instance lock shared with releases using the English product name.
 const profile = app.commandLine.hasSwitch('user-data-dir') ? app.getPath('userData') : join(app.getPath('appData'), 'Endfield Cloud Client')
-const directory = smoke ? (process.env.ENDFIELD_SMOKE_PROFILE || mkdtempSync(join(tmpdir(), 'endfield-smoke-')))
+const directory = !__LOCAL_TESTS__ ? profile : smoke ? (process.env.ENDFIELD_SMOKE_PROFILE || mkdtempSync(join(tmpdir(), 'endfield-smoke-')))
   : testMode ? join(profile, 'local-test') : profile
 mkdirSync(directory, { recursive: true })
 app.setPath('userData', directory)
@@ -31,11 +31,12 @@ app.commandLine.appendSwitch('force-fieldtrials', trials + 'WebRTC-Video-H26xPac
 let main: BrowserWindow | null = null
 async function start() {
   const store = openConfig(app.getPath('userData'), smoke)
-  const fixture = testMode ? pathToFileURL(join(app.getAppPath(), 'test', 'mock-webrtc.html')).href : null
+  const fixture = __LOCAL_TESTS__ && testMode ? pathToFileURL(join(app.getAppPath(), 'test', 'mock-webrtc.html')).href : null
   const { win, load, reportLoadFailure } = createWindow(store, fixture)
   main = win
   win.once('closed', () => { main = null })
-  if (smoke) {
+  if (__LOCAL_TESTS__ && smoke) {
+    const { runSmoke } = require('../test/smoke') as typeof import('../test/smoke')
     console.log('[smoke] Electron ' + process.versions.electron + ' / Chromium ' + process.versions.chrome)
     win.pageContents.on('preload-error', (_e, _path, error) => console.error('[preload]', error))
     win.pageContents.on('console-message', details => {

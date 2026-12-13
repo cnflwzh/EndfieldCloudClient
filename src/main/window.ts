@@ -2,19 +2,20 @@ import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type Ipc
 import { productName, homepage } from '../../package.json'
 import { join } from 'node:path'
 import type { Command } from '../shared'
-import type { ConfigStore } from './config'
+import { defaultTarget, type ConfigStore } from './config'
 import { configureSession, guardNavigation, isClientPage, PARTITION } from './session'
 import { attachPointerInput } from './pointer-input'
 import { attachDecoderProbe } from './decoder-probe'
 import { attachKeepAlive } from './keep-alive'
 import { createPageWindow } from './page-window'
 
-type ShortcutAction = Command | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-internals'
+type ShortcutAction = Command | 'restore' | 'fullscreen' | 'hard-reload' | 'gpu' | 'webrtc-internals'
 // The first-run guide and the input handler use the same bindings.
 const shortcuts = new Map<string, readonly [ShortcutAction, string]>([
   ['F12', ['panel', '打开或收起设置，可在里面开启性能 HUD']],
   ['F11', ['fullscreen', '切换全屏与窗口模式']],
   ['Alt+Enter', ['fullscreen', '切换全屏与窗口模式']],
+  ['Ctrl+Shift+R', ['restore', '确认后恢复官方入口并重新加载']],
   ['Ctrl+F5', ['hard-reload', '强制刷新网页，当前串流会断开']],
   ['Ctrl+Shift+G', ['gpu', '打开 GPU 诊断']],
   ['Ctrl+Shift+W', ['webrtc-internals', '打开 WebRTC 诊断']],
@@ -48,7 +49,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   const wc = win.pageContents
   win.on('page-title-updated', event => event.preventDefault())
   win.setMenu(null)
-  const showAddressBars = guardNavigation(win, activeConfig, fixtureUrl)
+  const { showAddressBars, hasPopup } = guardNavigation(win, activeConfig, fixtureUrl)
   win.once('ready-to-show', () => {
     win.show()
     wc.focus()
@@ -74,7 +75,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     event.returnValue = permitted(event) ? { ...store.get(), fullscreen: win.isFullScreen() } : null
   }
   const releasePointer = attachPointerInput(win, authorize, () => store.get().fullscreenTakeover)
-  const configureKeepAlive = attachKeepAlive(win, permitted)
+  const configureKeepAlive = attachKeepAlive(win, permitted, hasPopup)
   configureKeepAlive(store.get().keepAlive)
   attachDecoderProbe(win, authorize)
   const send = (command: Command) => wc.send('game:command', command)
@@ -94,16 +95,10 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   // Includes aborted navigation where the old, already mounted page remains.
   wc.on('did-stop-loading', enableControls)
 
-  let closeTimer: NodeJS.Timeout | undefined
   let hardReloading = false
-  win.on('close', () => {
-    // Give responsive pages time for unload cleanup. A stalled renderer must
-    // still let the user exit via the native title bar.
-    closeTimer ??= setTimeout(() => { if (!win.isDestroyed()) win.destroy() }, 3000).unref()
-  })
   wc.on('will-prevent-unload', event => {
     // Electron uses preventDefault here to accept the user's unload request.
-    if (closeTimer || hardReloading) event.preventDefault()
+    if (hardReloading) event.preventDefault()
   })
   wc.on('did-navigate', () => { hardReloading = false })
   wc.on('did-stop-loading', () => { hardReloading = false })
@@ -165,14 +160,23 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
       else void load().catch(reportLoadFailure)
     })
   })
+  function restoreTarget() {
+    if (win.isDestroyed()) return
+    try { store.save({ targetUrl: defaultTarget }) }
+    catch { dialog.showErrorBox('恢复失败', '无法保存游戏地址，请检查配置目录写入权限。'); return }
+    hardReloading = true
+    void load().catch(reportLoadFailure)
+  }
   function reportLoadFailure(error: Error & { code?: string }) {
     if (win.isDestroyed() || error.code === 'ERR_ABORTED') return
     console.error('加载游戏失败', error.message)
     void dialog.showMessageBox(win, {
       type: 'error', message: '游戏网页加载失败', detail: error.message,
-      buttons: ['重试', '关闭提示'], defaultId: 0, cancelId: 1
+      buttons: ['重试', '恢复官方入口', '关闭提示'], defaultId: 0, cancelId: 2
     }).then(({ response }) => {
-      if (response === 0 && !win.isDestroyed()) void load().catch(reportLoadFailure)
+      if (win.isDestroyed() || response === 2) return
+      if (response === 1) return restoreTarget()
+      void load().catch(reportLoadFailure)
     })
   }
   const diagnostics = new Map<string, BrowserWindow>()
@@ -218,6 +222,13 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     heldShortcuts.add(input.code)
     event.preventDefault()
     if (action === 'fullscreen') void setFullscreen(!win.isFullScreen()).catch(console.error)
+    else if (action === 'restore') {
+      void dialog.showMessageBox(win, {
+        type: 'question', message: '恢复官方游戏入口并重新加载？',
+        detail: defaultTarget + '\n当前串流会断开，其他设置保持不变。',
+        buttons: ['取消', '恢复官方入口'], defaultId: 0, cancelId: 0
+      }).then(({ response }) => { if (response === 1) restoreTarget() })
+    }
     else if (action === 'hard-reload') {
       hardReloading = true
       wc.reloadIgnoringCache()
@@ -233,7 +244,6 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
   wc.on('before-input-event', onShortcut)
   win.webContents.on('before-input-event', onShortcut)
   win.on('closed', () => {
-    clearTimeout(closeTimer)
     ipcMain.removeListener('game:bootstrap', bootstrap)
     for (const channel of ['game:save', 'game:reload', 'game:fullscreen', 'game:diagnostic']) ipcMain.removeHandler(channel)
     for (const diagnostic of diagnostics.values()) if (!diagnostic.isDestroyed()) diagnostic.close()

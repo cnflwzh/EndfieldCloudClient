@@ -13,7 +13,8 @@ export function install(config: ClientConfig, actions: HostActions): PageControl
   const resolution = createResolution(config.resolution)
   const overlay = createOverlay(config, rtc, actions, pointer.panelVisibility, resolution)
   return {
-    canSendKeepAlive() {
+    async canSendKeepAlive() {
+      if (overlay.panelOpen() || !rtc.receivingVideo() || !await rtc.videoProgressing()) return false
       if (overlay.panelOpen() || !rtc.receivingVideo()) return false
       const dialogs = document.querySelectorAll('dialog:modal, [aria-modal="true"]:not([hidden])')
       if (Array.from(dialogs).some(dialog => dialog.checkVisibility())) return false

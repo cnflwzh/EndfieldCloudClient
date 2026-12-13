@@ -98,6 +98,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       hud.append(node);
     }
     if (!sample) { field("等待视频流…"); return; }
+    if (sample.stalled) { field("视频流停滞 · 等待新帧", "warn"); return; }
     field(sample.codec || "—");
     const decoder = sample.decoder;
     const soft = sample.hardware === false;
@@ -190,11 +191,17 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     }
     return ok;
   }
+  let saveTimer: number | undefined;
+  function flush() {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (!saving && Object.keys(pending).length) saving = drain().finally(() => { saving = null; });
+    return saving ?? Promise.resolve(true);
+  }
   function persist(patch: ConfigPatch) {
     Object.assign(pending, patch);
     sync();
-    if (!saving) saving = drain().finally(() => { saving = null; });
-    return saving;
+    return flush();
   }
   const game = section("group-game", "游戏与窗口");
   const picture = section("group-picture", "画质增强");
@@ -213,8 +220,13 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     const output = el("output");
     output.htmlFor.add(key);
     input.addEventListener("input", event => {
-      if (event.isTrusted) void persist({ [key]: input.valueAsNumber });
+      if (!event.isTrusted) return;
+      pending[key] = input.valueAsNumber;
+      sync();
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(flush, 200);
     });
+    input.addEventListener("change", () => { void flush(); });
     sliders.push([key, input, output]);
     row.append(label(name, key), input, output);
     picture.append(row);
@@ -259,7 +271,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
   }
   stream.append(codecStatus, button("apply-codec", "按此偏好重新连接", () => {
     void (async () => {
-      if (saving && !await saving) return;
+      if (!await flush()) return;
       await actions.reload(true);
     })().catch(() => { notice.textContent = "重连失败，可按 Ctrl+F5 重试。"; });
   }));
@@ -332,10 +344,11 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       const parsed = URL.parse(url);
       if (parsed?.protocol !== "https:" || parsed.username || parsed.password)
         target.setCustomValidity("请输入不含账号或密码的 HTTPS 游戏地址。");
+      else if (parsed.href.length > target.maxLength) target.setCustomValidity("规范化后的游戏地址过长。");
     }
     if (!target.reportValidity()) return Promise.resolve(false);
     if (effective().targetUrl !== url) return persist({ targetUrl: url });
-    return saving ?? Promise.resolve(true);
+    return flush();
   }
   target.addEventListener("change", event => { if (event.isTrusted) void commitUrl(); });
   async function reload() {
@@ -373,6 +386,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
       else panel.show();
       panel.focus({ preventScroll: true });
     } else {
+      void flush();
       panel.close();
       rtc.onNegotiation(null);
       resolution.watch(null);

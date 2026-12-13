@@ -1,12 +1,13 @@
 import { createPageWindow, type PageWindow } from './page-window'
-import { app, session, shell, type Session, type WebContents } from 'electron'
+import { defaultTarget } from './config'
+import { app, dialog, session, shell, type Session, type WebContents } from 'electron'
 import type { ClientConfig } from '../shared'
 
 export const PARTITION = 'persist:endfield-cloud'
 
 const clientWindows = new WeakSet<WebContents>()
 const gamePermissions = new Set([
-  'fullscreen', 'pointerLock', 'keyboardLock', 'media', 'clipboard-sanitized-write', 'hid',
+  'fullscreen', 'pointerLock', 'keyboardLock', 'clipboard-sanitized-write',
 ])
 const firstPartyDomains = ['hypergryph.com', 'gryphline.com']
 const gatewayHosts = new Set([
@@ -57,18 +58,50 @@ export function configureSession(getConfig: () => ClientConfig, fixtureUrl: stri
   const productPattern = productNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   ses.setUserAgent(ses.getUserAgent().replace(new RegExp('(?:^|\\s)(?:' + productPattern + ')/[^\\s]+', 'gi'), '').trim())
 
+  const officialOrigin = new URL(defaultTarget).origin
+  const microphone = new WeakSet<WebContents>()
+  const prompting = new WeakSet<WebContents>()
   function permitted(contents: WebContents | null, permission: string, requestingUrl?: string): boolean {
-    return !!contents && clientWindows.has(contents) && gamePermissions.has(permission) &&
+    return !!contents && clientWindows.has(contents) && (gamePermissions.has(permission) ||
+      (permission === 'media' && !fixtureUrl && parseUrl(contents.getURL())?.origin === officialOrigin)) &&
       isClientPage(contents.getURL(), getConfig(), fixtureUrl) &&
       !!requestingUrl && isClientPage(requestingUrl, getConfig(), fixtureUrl)
   }
 
   // A popup shares cookies with the game. Sharing a Session must not grant it
-  // the main game's microphone/HID permissions, even after an OAuth callback.
+  // the main game's permissions, even after an OAuth callback.
   ses.setPermissionCheckHandler((contents, permission, origin, details) =>
-    details.isMainFrame && permitted(contents, permission, details.requestingUrl || origin))
-  ses.setPermissionRequestHandler((contents, permission, respond, details) =>
-    respond(details.isMainFrame && permitted(contents, permission, details.requestingUrl)))
+    details.isMainFrame && permitted(contents, permission, details.requestingUrl || origin) &&
+    (permission !== 'media' || (details.mediaType === 'audio' && !!contents && microphone.has(contents))))
+  ses.setPermissionRequestHandler((contents, permission, respond, details) => {
+    const allowed = () => !contents.isDestroyed() && details.isMainFrame &&
+      permitted(contents, permission, details.requestingUrl)
+    if (!allowed()) return respond(false)
+    if (permission !== 'media') return respond(true)
+    if (!('mediaTypes' in details) || details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== 'audio') return respond(false)
+    if (microphone.has(contents)) return respond(true)
+    if (prompting.has(contents)) return respond(false)
+    prompting.add(contents)
+    let navigated = false
+    const revoke = (event: Electron.Event<{ isMainFrame: boolean; isSameDocument: boolean }>) => {
+      if (event.isMainFrame && !event.isSameDocument) {
+        navigated = true
+        microphone.delete(contents)
+        contents.removeListener('did-start-navigation', revoke)
+      }
+    }
+    contents.on('did-start-navigation', revoke)
+    void dialog.showMessageBox({
+      type: 'question', message: officialOrigin + ' 请求使用麦克风',
+      detail: '允许后仅对本次打开的游戏页面生效。', buttons: ['拒绝', '允许'], defaultId: 0, cancelId: 0
+    }).then(result => result.response === 1, () => false).then(granted => {
+      prompting.delete(contents)
+      const ok = granted && !navigated && allowed()
+      if (ok) microphone.add(contents)
+      else contents.removeListener('did-start-navigation', revoke)
+      respond(ok)
+    })
+  })
   return ses
 }
 
@@ -137,5 +170,8 @@ export function guardNavigation(win: PageWindow, getConfig: () => ClientConfig, 
   }
 
   attach(win)
-  return (visible: boolean) => { for (const page of windows) page.setAddressBarVisible(visible) }
+  return {
+    showAddressBars(visible: boolean) { for (const page of windows) page.setAddressBarVisible(visible) },
+    hasPopup: () => windows.size > 1
+  }
 }

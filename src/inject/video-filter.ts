@@ -25,6 +25,7 @@ export function createVideoFilter(status: (text: string) => void) {
   let requested = "";
   let svg: SVGSVGElement | undefined;
   let matrix: SVGFEConvolveMatrixElement | undefined;
+  let lastSharpen = -1;
   let filterId = "endfield-cas-sharpen";
   const surfaces = new Set<Surface>();
   const mediaEvents = ["playing", "pause", "ended", "emptied", "loadeddata", "resize", "fullscreenchange"];
@@ -92,6 +93,11 @@ export function createVideoFilter(status: (text: string) => void) {
       // SVG resources referenced by a light-DOM video must be in its tree scope.
       const filter = document.createElementNS(svgNS, "filter");
       filter.id = filterId;
+      // The 3x3 kernel duplicates edge pixels and never paints outside the source.
+      filter.setAttribute("x", "0%");
+      filter.setAttribute("y", "0%");
+      filter.setAttribute("width", "100%");
+      filter.setAttribute("height", "100%");
       filter.setAttribute("color-interpolation-filters", "sRGB");
       matrix = document.createElementNS(svgNS, "feConvolveMatrix");
       matrix.setAttribute("order", "3");
@@ -102,9 +108,11 @@ export function createVideoFilter(status: (text: string) => void) {
       svg.append(filter);
     }
     if (!svg.isConnected) document.documentElement.append(svg);
-    const a = config.sharpen / 100;
-    const weights = [0, -a, 0, -a, 1 + 4 * a, -a, 0, -a, 0].join(" ");
-    if (matrix!.getAttribute("kernelMatrix") !== weights) matrix!.setAttribute("kernelMatrix", weights);
+    if (lastSharpen !== config.sharpen) {
+      lastSharpen = config.sharpen;
+      const a = lastSharpen / 100;
+      matrix!.setAttribute("kernelMatrix", [0, -a, 0, -a, 1 + 4 * a, -a, 0, -a, 0].join(" "));
+    }
     // Resolve against the document URL even on pages using a <base href> for their assets.
     const url = new URL(location.href);
     url.hash = filterId;
@@ -148,6 +156,8 @@ export function createVideoFilter(status: (text: string) => void) {
   }
 
   return function applyQuality(next: ClientConfig) {
+    if (config.sharpen === next.sharpen && config.contrast === next.contrast &&
+        config.saturation === next.saturation && config.brightness === next.brightness) return;
     config = next;
     const enabled = config.sharpen !== 0 || config.contrast !== 100 || config.saturation !== 100 || config.brightness !== 100;
     if (enabled && !observing) {

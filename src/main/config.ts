@@ -2,8 +2,9 @@ import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync, copyFil
 import { join } from 'node:path'
 import { CODECS, resolutionSize, type ClientConfig } from '../shared'
 
+export const defaultTarget = 'https://endfield.hypergryph.com/cloud'
 const defaults: ClientConfig = {
-  targetUrl: 'https://endfield.hypergryph.com/cloud',
+  targetUrl: defaultTarget,
   codec: 'auto',
   resolution: 'auto',
   lowLatency: true,
@@ -22,6 +23,7 @@ function checkedPatch(data: unknown, fromFile: boolean): Partial<ClientConfig> {
     if (key === 'targetUrl' && typeof value === 'string' && value.length <= 4096) {
       const url = new URL(value)
       if (url.protocol !== 'https:' || url.username || url.password) throw Error('请输入不含账号或密码的 HTTPS 游戏地址')
+      if (url.href.length > 4096) throw Error('规范化后的游戏地址过长')
       patch.targetUrl = url.href
     } else if (key === 'resolution' && typeof value === 'string' && (value === 'auto' || resolutionSize(value))) {
       patch.resolution = value
@@ -57,12 +59,19 @@ export function openConfig(directory: string, smoke: boolean) {
   if (existsSync(file)) {
     try {
       const stored = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
-      value = { ...value, ...checkedPatch(stored, true) }
+      if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw Error('配置必须是 JSON 对象')
+      const invalid: string[] = []
+      for (const [key, field] of Object.entries(stored)) {
+        try { Object.assign(value, checkedPatch({ [key]: field }, true)) }
+        catch { invalid.push(key) }
+      }
       shortcutsSeen = stored.shortcutsSeen === true
+      // Keep the valid fields even when a legacy URL exceeds the normalized limit.
+      if (invalid.length) throw Error('已恢复无效设置项 ' + invalid.join('、'))
     } catch (error) {
       const backup = file + '.invalid-' + Date.now()
       copyFileSync(file, backup)
-      console.warn('配置无法读取，已备份到', backup, error)
+      console.warn('配置含有无效内容，已备份到', backup, error)
       write(value)
     }
   } else write(value)

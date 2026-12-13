@@ -231,16 +231,23 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     const gameKeys = Array.from({ length: 10 }, (_, i) => 'F' + (i + 1));
     for (const gameKey of gameKeys) key(gameKey);
     await onPage('F1 到 F10 的按下和释放均送达游戏', 'mock.keys.length >= 20');
+    const viewport = await evaluate<string>('innerWidth + "x" + innerHeight');
     key('F11');
     await until('F11 进入宿主全屏', () => win.isFullScreen());
     key('F11');
     await until('F11 退出宿主全屏', () => !win.isFullScreen());
+    // Native fullscreen events can precede the renderer's resize. Wait for the
+    // original viewport before calculating trusted mouse click coordinates.
+    await until('退出全屏后游戏视口恢复', async () =>
+      await evaluate<string>('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(innerWidth + "x" + innerHeight))))') === viewport);
     const passed = await evaluate<string[]>("mock.keys.filter(e => e.trusted).map(e => e.type + ':' + e.key)");
     assert.deepEqual(passed, gameKeys.flatMap(name => ['keydown:' + name, 'keyup:' + name]));
     assert.equal(await evaluate('mock.statsCalls'), 0, '隐藏 HUD 不应采样');
     key('F12');
     await clickNode((await control('group-game')).nodeId);
     await clickNode((await control('showHud')).nodeId);
+    await until('HUD 开关已写入独立配置', async () =>
+      JSON.parse(await readFile(join(app.getPath('userData'), 'config.json'), 'utf8')).showHud === true);
     key('F12');
     await onPage('开启 HUD 后多轮采样', 'mock.statsCalls >= 4', 8000);
     let hudText = '';
