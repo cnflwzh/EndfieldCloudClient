@@ -13,6 +13,7 @@ function loadUser32() {
     registration: dll.func('uint32_t __stdcall GetRegisteredRawInputDevices(void *, void *, uint32_t)'),
     register: dll.func('int __stdcall RegisterRawInputDevices(const void *, uint32_t, uint32_t)'),
     input: dll.func('uint32_t __stdcall GetRawInputData(uintptr_t, uint32_t, void *, void *, uint32_t)'),
+    keyboardState: dll.func('int __stdcall GetKeyboardState(void *)'),
     foreground: dll.func('uintptr_t __stdcall GetForegroundWindow()'),
     position: dll.func('int __stdcall GetCursorPos(void *)'),
     move: dll.func('int __stdcall SetCursorPos(int, int)'),
@@ -80,6 +81,7 @@ function previousMouse(api: User32, deviceSize: number): Buffer {
 export function createWindowsPointer(
   win: PageWindow, onMove: (dx: number, dy: number) => void, onRelease: () => void,
 ) {
+  const keyState = Buffer.alloc(256)
   let api: User32 | undefined
   let restore: (() => void) | undefined
   let reposition: (() => void) | undefined
@@ -184,5 +186,11 @@ export function createWindowsPointer(
       if (event.isMainFrame && !event.isSameDocument) release()
     })
   }
-  return { lock, release }
+  // Read the GUI thread's processed button state once per coalesced move.
+  // Sampling asynchronous hardware state could race ahead of a queued mouseUp.
+  function buttonMask(): number | undefined {
+    if (!restore || !api?.keyboardState(keyState)) return undefined
+    return (keyState[1] >> 7) | ((keyState[2] >> 7) << 1) | ((keyState[4] >> 7) << 2)
+  }
+  return { lock, release, buttonMask }
 }

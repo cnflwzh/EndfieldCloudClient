@@ -21,7 +21,8 @@ export function attachPointerInput(win: PageWindow, authorize: (event: IpcMainIn
   let dx = 0, dy = 0
   let queued: NodeJS.Immediate | undefined
   type Modifier = NonNullable<MouseInputEvent['modifiers']>[number]
-  const buttons = new Set<Modifier>()
+  const buttonBits = { left: 1, right: 2, middle: 4 } as const
+  let buttons = 0
   let modifiers: Modifier[] = []
   const pointer = createWindowsPointer(win, (x, y) => {
     dx += x
@@ -33,9 +34,16 @@ export function attachPointerInput(win: PageWindow, authorize: (event: IpcMainIn
       if (!anchor || !win.isFocused() || wc.isDestroyed()) return
       virtual.x = advance(virtual.x, dx)
       virtual.y = advance(virtual.y, dy)
+      // The player treats a single move missing a held button as a release.
+      // A press can predate capture or span a pointer-lock transition.
+      buttons = pointer.buttonMask() ?? buttons
+      const flags = modifiers.slice()
+      if (buttons & 1) flags.push('leftbuttondown')
+      if (buttons & 2) flags.push('rightbuttondown')
+      if (buttons & 4) flags.push('middlebuttondown')
       const move: MouseInputEvent = {
         type: 'mouseMove', ...anchor, globalX: RAW_COORD_BASE + virtual.x, globalY: RAW_COORD_BASE + virtual.y,
-        movementX: dx, movementY: dy, modifiers: [...modifiers, ...buttons]
+        movementX: dx, movementY: dy, modifiers: flags
       }
       dx = dy = 0
       feeding = true
@@ -46,16 +54,16 @@ export function attachPointerInput(win: PageWindow, authorize: (event: IpcMainIn
     if (queued) clearImmediate(queued)
     queued = undefined
     dx = dy = 0
-    buttons.clear()
+    buttons = 0
     modifiers = []
     if (!pageRequestedRelease && !wc.isDestroyed()) wc.send('game:pointer-released')
   })
   wc.on('before-mouse-event', (event, mouse) => {
     if (!anchor) return
     if (mouse.type === 'mouseMove' && !feeding) { event.preventDefault(); return }
-    const button = mouse.button && ({ left: 'leftbuttondown', right: 'rightbuttondown', middle: 'middlebuttondown' } as const)[mouse.button]
-    if (button && mouse.type === 'mouseDown') buttons.add(button)
-    if (button && mouse.type === 'mouseUp') buttons.delete(button)
+    const button = mouse.button && buttonBits[mouse.button]
+    if (button && mouse.type === 'mouseDown') buttons |= button
+    if (button && mouse.type === 'mouseUp') buttons &= ~button
   })
   wc.on('before-input-event', (_event, input: Input) => {
     if (anchor) {

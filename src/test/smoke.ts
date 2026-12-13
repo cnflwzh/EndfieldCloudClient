@@ -182,6 +182,35 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     log('Win32 鼠标移动 (13,7)、左键及滚轮真实投递到锁定目标；光标保持 ' +
       JSON.stringify(anchor) + '。页面事件 ' + JSON.stringify(await evaluate('mock.mouse')));
   }
+  async function testHeldButton() {
+    if (!nativeInput) return;
+    const mouse = nativeInput;
+    await evaluate('mock.mouse.length = 0');
+    mouse.leftDown();
+    try {
+      await onPage('收到长按起点', "mock.mouse.some(e => e.type === 'mousedown' && e.buttons === 1)");
+      // No second physical down event is sent when the player reacquires capture.
+      await evaluate(`(async () => {
+        document.exitPointerLock();
+        await document.querySelector('video').requestPointerLock();
+      })()`);
+      await onPage('长按期间重新锁定视频', "document.pointerLockElement === document.querySelector('video')");
+      assert(mouse.confined());
+      for (let i = 0; i < 24; i++) {
+        if (i === 12) await delay(1000);
+        const count = await evaluate<number>("mock.mouse.filter(e => e.type === 'mousemove').length");
+        mouse.move(i % 2 ? 7 : -7, 3);
+        await onPage('持续长按移动', `mock.mouse.filter(e => e.type === 'mousemove').length > ${count}`);
+        assert(await evaluate<boolean>(`mock.mouse.every(e => e.type !== 'mouseup' &&
+          (!['mousemove','pointermove'].includes(e.type) || (e.buttons & 1)))`), '实际松开前移动事件丢失左键标记');
+      }
+    } finally { mouse.leftUp(); }
+    await onPage('物理松开送达视频', "mock.mouse.some(e => e.type === 'mouseup' && e.buttons === 0)");
+    mouse.move(9, 5);
+    await onPage('松开后移动不携带左键', "mock.mouse.some(e => e.type === 'mousemove' && e.x === 9 && e.buttons === 0)");
+    assert.deepEqual(await evaluate("mock.mouse.filter(e => ['mousedown','mouseup'].includes(e.type)).map(e => e.type)"), ['mousedown','mouseup']);
+    log('Win32 左键跨重新锁鼠、停顿和 24 次移动保持按下，松开后无残留，仅一对按下/松开');
+  }
   async function escapeWithLock(hold: boolean) {
     await lockPointer();
     await evaluate('mock.keys.length = 0');
@@ -283,6 +312,7 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     log('短按与长按 Escape 均送达页面；宿主保持全屏，Blink 全屏进入次数为 0');
 
     await testCapture();
+    await testHeldButton();
     await escapeWithLock(false);
     await escapeWithLock(true);
     if (nativeInput) {
