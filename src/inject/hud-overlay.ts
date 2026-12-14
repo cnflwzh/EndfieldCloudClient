@@ -94,8 +94,31 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     }
   }
   let previousFocus: HTMLElement | null = null;
+  let resumeCursor: (() => void) | null = null;
+  // The transparent overlay receives the entire click, including the down/up
+  // pair. Only resume on click so the game never sees a partial attack.
+  const cursorEvents = ["pointerdown","pointerup","mousedown","mouseup","click","dblclick","auxclick",
+    "contextmenu","wheel","pointermove","pointerrawupdate","mousemove"];
+  function freeCursor(resume: (() => void) | null) {
+    if (resume === resumeCursor) return;
+    resumeCursor = resume;
+    for (const type of cursorEvents) {
+      if (resume) window.addEventListener(type, intercept, {capture:true, passive:false});
+      else window.removeEventListener(type, intercept, true);
+    }
+    host.style.setProperty("pointer-events", resume ? "auto" : "none", "important");
+    host.style.setProperty("cursor", resume ? "default" : "auto", "important");
+    visibility(!!resume);
+  }
+  function intercept(event: Event) {
+    if (!resumeCursor || !panel.hidden || event.target !== host) return;
+    event.stopImmediatePropagation();
+    if (event.cancelable) event.preventDefault();
+    if (event.type === "click" && event.isTrusted && event instanceof MouseEvent && event.button === 0)
+      resumeCursor();
+  }
   function visibility(raise = false) {
-    const visible = !mouse.hidden || !hud.hidden || !panel.hidden || !toast.hidden;
+    const visible = !!resumeCursor || !mouse.hidden || !hud.hidden || !panel.hidden || !toast.hidden;
     host.style.setProperty("display", visible ? "block" : "none", "important");
     // Game popovers and native fullscreen can both outrank the largest CSS z-index.
     if (host.isConnected && visible) {
@@ -442,7 +465,7 @@ export function createOverlay(config: ClientConfig, rtc: ReturnType<typeof creat
     });
   }
   sync();
-  return { togglePanel, command, background, notify, panelOpen: () => !panel.hidden,
+  return { togglePanel, command, background, notify, freeCursor, panelOpen: () => !panel.hidden,
     update(next: ClientConfig) {
       const energyChanged = saved.energy !== next.energy;
       saved = next;

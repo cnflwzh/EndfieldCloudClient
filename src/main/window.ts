@@ -25,7 +25,7 @@ function shortcut(input: Electron.Input, map:Map<string,ShortcutAction>) {
   if (input.meta || input.key === 'Escape') return
   const key = input.key.toUpperCase()
   const chord = (input.control ? 'Ctrl+' : '') + (input.shift ? 'Shift+' : '') +
-    (input.alt ? 'Alt+' : '') + (key === 'ENTER' ? 'Enter' : key)
+    (input.alt ? 'Alt+' : '') + (key === 'ENTER' ? 'Enter' : key === 'HOME' ? 'Home' : key)
   return map.get(chord)
 }
 
@@ -57,7 +57,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     const keys=store.get().shortcuts
     const lines = [keys.panel+'　客户端设置和快捷键管理', keys.fullscreen+' 或 Alt+Enter　切换全屏',
       keys.hud+'　性能 HUD',keys.mini+'　小窗',keys.shot+'　截图',keys.record+'　录像',
-      keys.restore+'　恢复官方入口', 'Ctrl+Shift+Q　释放鼠标并退出全屏']
+      keys.cursor+'　释放或恢复鼠标（保留全屏）', keys.restore+'　恢复官方入口', 'Ctrl+Shift+Q　释放鼠标并退出全屏']
     if (process.platform === 'win32') lines.push('Alt+F4　关闭客户端')
     void dialog.showMessageBox(win, {
       type: 'info', title: productName, message: '客户端快捷键',
@@ -280,7 +280,7 @@ export function createWindow(store: ConfigStore, fixtureUrl: string | null) {
     // A lost keyup must not suppress the next physical press, including bare game F-keys.
     heldShortcuts.delete(input.code)
     const action = shortcut(input,keymap)
-    if (!action) return
+    if (!action || (action === 'cursor' && (!controlsReady || !wc.isFocused()))) return
     heldShortcuts.add(input.code)
     event.preventDefault()
     if (action==='compare') comparing=input.code

@@ -12,6 +12,18 @@ export function install(config: ClientConfig, actions: HostActions): PageControl
   const pointer = createPointer(config, actions)
   const resolution = createResolution(config.resolution)
   const overlay = createOverlay(config, rtc, actions, pointer.panelVisibility, resolution)
+  let cursorKey = config.shortcuts.cursor
+  function toggleCursor() {
+    if (overlay.panelOpen()) return
+    if (pointer.paused()) {
+      // Remove the hit-test shield before looking for the old lock target.
+      overlay.freeCursor(null)
+      void pointer.resume().then(ok => overlay.notify(ok ? '已恢复视角控制' : '请点击游戏画面重新锁定鼠标'))
+    } else if (pointer.pause()) {
+      overlay.freeCursor(toggleCursor)
+      overlay.notify('鼠标已释放 · 按 ' + cursorKey + ' 或单击画面恢复视角')
+    } else overlay.notify('当前鼠标未锁定')
+  }
   return {
     async canSendKeepAlive() {
       if (overlay.panelOpen() || !rtc.receivingVideo() || !await rtc.videoProgressing()) return false
@@ -26,11 +38,13 @@ export function install(config: ClientConfig, actions: HostActions): PageControl
     background: overlay.background,
     notify: overlay.notify,
     command(command) {
+      if (command === 'cursor') return toggleCursor()
       if (command !== 'panel') overlay.command(command)
       if (command === 'panel') overlay.togglePanel()
-      if (command === 'release') { pointer.release(); fullscreen.release() }
+      if (command === 'release') { overlay.freeCursor(null); pointer.release(); fullscreen.release() }
     },
     configure(next) {
+      cursorKey = next.shortcuts.cursor
       rtc.update(next)
       fullscreen.configure(next)
       pointer.configure(next)

@@ -185,6 +185,70 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     log('Win32 鼠标移动 (13,7)、左键及滚轮真实投递到锁定目标；光标保持 ' +
       JSON.stringify(anchor) + '。页面事件 ' + JSON.stringify(await evaluate('mock.mouse')));
   }
+  async function testToolbar() {
+    const bar = win.webContents;
+    let downloads = 0;
+    const block = (event: Electron.Event) => { event.preventDefault(); downloads++; };
+    bar.session.on('will-download', block);
+    try {
+      for (const muted of [true, false]) {
+        const {x,y} = await bar.executeJavaScript(`(() => {
+          const r = document.querySelector('.audio').getBoundingClientRect();
+          return {x: Math.floor(r.left+r.width/2), y: Math.floor(r.top+r.height/2)};
+        })()`);
+        for (const type of ['mouseDown','mouseUp'] as const)
+          bar.sendInputEvent({type, x, y, button:'left', clickCount:1, modifiers:['alt']});
+        await until('Alt 点击顶栏静音切换', () => bar.executeJavaScript(
+          "document.body.classList.contains('muted') === " + muted));
+      }
+      assert.equal(downloads, 0);
+      log('Alt 点击顶栏静音和恢复均生效，无下载请求');
+    } finally { bar.session.removeListener('will-download', block); }
+  }
+  async function testCursor() {
+    if (!nativeInput) return;
+    const mouse = nativeInput;
+    for (const click of [false, true]) {
+      await evaluate('mock.mouse.length = 0');
+      if (!click) mouse.leftDown();
+      try {
+        if (!click) await onPage('长按中释放鼠标前收到左键', "mock.mouse.some(e => e.type === 'mousedown' && e.buttons === 1)");
+        key('Home');
+        await onPage('Home 释放游戏鼠标', '!document.pointerLockElement');
+        await until('解除 Win32 光标限制', () => !mouse.confined());
+      } finally { if (!click) mouse.leftUp(); }
+      assert(win.isFullScreen() && await evaluate('!!document.fullscreenElement'));
+      if (!click) {
+        const other = new BrowserWindow({width:320,height:200,show:false});
+        try {
+          await other.loadURL('about:blank');
+          other.show();
+          other.focus();
+          await until('切到另一窗口', () => other.isFocused() && !win.isFocused());
+          await focus();
+        } finally { other.destroy(); }
+        await onPage('回到游戏窗口', 'document.hasFocus()');
+      }
+      assert.equal(await evaluate(`document.querySelector('video').requestPointerLock()
+        .then(() => 'locked', e => e.name)`), 'NotAllowedError');
+      assert(!mouse.confined());
+      await evaluate('mock.mouse.length = 0');
+      if (click) {
+        const {x,y} = await evaluate<{x:number,y:number}>(`(() => {
+          const r = document.querySelector('video').getBoundingClientRect();
+          return {x: Math.floor(r.left+r.width/2), y: Math.floor(r.top+r.height/2)};
+        })()`);
+        for (const type of ['mouseDown','mouseUp'] as const)
+          wc.sendInputEvent({type,x,y,button:'left',clickCount:1});
+      } else key('Home');
+      await onPage('恢复原视频目标', "document.pointerLockElement === document.querySelector('video')");
+      assert(mouse.confined() && win.isFullScreen());
+      mouse.move(11, 4);
+      await onPage('恢复后原始位移', "mock.mouse.some(e => e.type === 'mousemove' && e.x === 11 && e.y === 4 && e.buttons === 0)");
+      assert.equal(await evaluate("mock.mouse.some(e => ['mousedown','mouseup'].includes(e.type))"), false);
+      log((click ? '首次点击' : '切换窗口后 Home ') + '恢复视角，未抢锁、未误攻击、全屏保持');
+    }
+  }
   async function testHeldButton() {
     if (!nativeInput) return;
     const mouse = nativeInput;
@@ -314,6 +378,7 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     ));
     await checkNegotiation('setCodecPreferences');
 
+    await testToolbar();
     // Game character selection and other bare function keys must reach the page unchanged.
     await evaluate('mock.keys.length = 0');
     const gameKeys = Array.from({ length: 10 }, (_, i) => 'F' + (i + 1));
@@ -371,6 +436,7 @@ export async function runSmoke(win: PageWindow): Promise<void> {
     log('短按与长按 Escape 均送达页面；宿主保持全屏，Blink 全屏进入次数为 0');
 
     await testCapture();
+    await testCursor();
     for (let round = 0; round < 5; round++) await testHeldButton();
     await escapeWithLock(false);
     await escapeWithLock(true);

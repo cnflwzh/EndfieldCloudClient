@@ -25,7 +25,7 @@ interface Components {
   preview(patch:Patch):void
 }
 const shortcutNames:Record<Binding,string> = {
-  panel:'设置中心', fullscreen:'全屏',restore:'恢复入口','hard-reload':'强制刷新',gpu:'GPU 诊断',
+  panel:'设置中心', cursor:'释放 / 恢复鼠标', fullscreen:'全屏',restore:'恢复入口','hard-reload':'强制刷新',gpu:'GPU 诊断',
   'webrtc-internals':'WebRTC 诊断', hud:'性能 HUD',shot:'截图',record:'录像',replay:'保存回放',
   mute:'静音',mini:'置顶小窗',pin:'窗口置顶',compare:'按住查看原画',idle:'防断线'
 }
@@ -251,7 +251,8 @@ export function mountSettings(ui:Components) {
   const history=note(time)
   button(time,'清空本地历史',()=>control('clear'))
   note(keys,'选择组合键后自动保存，按键冲突时可先换用空闲组合。Alt+Enter 与 Ctrl+Shift+Q 保留。')
-  const chords=['F11','F12',...['Ctrl+Shift+','Ctrl+Alt+','Ctrl+'].flatMap(prefix=>
+  note(keys,'转视角时按一次释放鼠标，保留全屏。再按一次或单击画面恢复，切回窗口不会自动锁鼠。')
+  const chords=['Home','F11','F12',...['Ctrl+Shift+','Ctrl+Alt+','Ctrl+'].flatMap(prefix=>
     [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',...Array.from({length:12},(_,i)=>'F'+(i+1))].map(k=>prefix+k))]
   for(const key of Object.keys(bindings) as Binding[]) {
     const el=node('select')

@@ -27,7 +27,7 @@ const flags = {
   linkAxes:true, idleOnly:true, backgroundOnly:false, idleWarning:true, inputDiagnostics:false
 }
 export const bindings = {
-  panel:'F12', fullscreen:'F11', restore:'Ctrl+Shift+R', 'hard-reload':'Ctrl+F5',
+  panel:'F12', cursor:'Home', fullscreen:'F11', restore:'Ctrl+Shift+R', 'hard-reload':'Ctrl+F5',
   gpu:'Ctrl+Shift+G', 'webrtc-internals':'Ctrl+Shift+W', hud:'Ctrl+Shift+H',
   shot:'Ctrl+Shift+S', record:'Ctrl+Shift+V', replay:'Ctrl+Shift+F', mute:'Ctrl+Shift+M',
   mini:'Ctrl+Shift+P', pin:'Ctrl+Shift+T', compare:'Ctrl+Shift+B', idle:'Ctrl+Shift+I'
@@ -39,7 +39,7 @@ export function validBindings(raw: unknown): raw is typeof bindings {
   const used = new Set(reserved)
   for (const key of Object.keys(bindings) as Binding[]) {
     const value = (raw as typeof bindings)[key]
-    if (typeof value !== 'string' || !/^(F11|F12|(?:Ctrl\+(?:Shift\+)?(?:Alt\+)?|Alt\+)(?:[A-Z0-9]|F[1-9]|F1[0-2]))$/.test(value) || used.has(value)) return false
+    if (typeof value !== 'string' || !/^(Home|F11|F12|(?:Ctrl\+(?:Shift\+)?(?:Alt\+)?|Alt\+)(?:[A-Z0-9]|F[1-9]|F1[0-2]))$/.test(value) || used.has(value)) return false
     used.add(value)
   }
   return Object.keys(raw).length === Object.keys(bindings).length

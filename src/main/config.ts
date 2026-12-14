@@ -57,7 +57,19 @@ export function openConfig(directory: string, smoke: boolean) {
   function write(next: ClientConfig, seen = shortcutsSeen) {
     const temporary = file + '.tmp'
     writeFileSync(temporary, JSON.stringify({ ...next, shortcutsSeen: seen }, null, 2) + '\n', { mode: 0o600 })
-    renameSync(temporary, file)
+    // Windows can briefly deny replacement while another reader has the file
+    // open. Keep the old config intact and bound the synchronous retry to 70 ms.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temporary, file)
+        break
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (process.platform !== 'win32' || attempt >= 3 ||
+            (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw error
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 << attempt)
+      }
+    }
     value = next
     shortcutsSeen = seen
     return value
@@ -68,7 +80,10 @@ export function openConfig(directory: string, smoke: boolean) {
       if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw Error('配置必须是 JSON 对象')
       const invalid: string[] = []
       for (const [key, field] of Object.entries(stored)) {
-        try { Object.assign(value, checkedPatch({ [key]: field }, true)) }
+        // v1.1.0 had no cursor binding. Preserve all existing custom shortcuts.
+        const migrated = key === 'shortcuts' && field && typeof field === 'object' && !Array.isArray(field)
+          ? { cursor: preferences.shortcuts.cursor, ...field } : field
+        try { Object.assign(value, checkedPatch({ [key]: migrated }, true)) }
         catch { invalid.push(key) }
       }
       if (!Object.hasOwn(stored, 'latencyMode')) value.latencyMode = value.lowLatency ? 'fast' : 'auto'

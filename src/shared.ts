@@ -47,7 +47,7 @@ export interface HostActions {
 export interface DecoderStream { id: string; ssrc: number; track: string }
 export interface DecoderInfo { implementation: string; efficient: boolean | null }
 
-export type Command = 'panel' | 'release' | 'shot' | 'record' | 'replay' | 'compare' | 'original-end'
+export type Command = 'panel' | 'cursor' | 'release' | 'shot' | 'record' | 'replay' | 'compare' | 'original-end'
 export interface PageController {
   /** True only while receiving game video and with no settings, form or dialog taking input. */
   canSendKeepAlive(): Promise<boolean>

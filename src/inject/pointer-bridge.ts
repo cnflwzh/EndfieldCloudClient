@@ -80,6 +80,9 @@ export function createPointer(config: ClientConfig, actions: HostActions) {
   let current: Element | null = null
   let relockTarget: Element | null = null
   let panelOpen = false
+  // Explicit release survives focus changes. Only a deliberate resume can
+  // grant the previous target permission to recapture without a game click.
+  let pausedTarget: Element | null = null
   let anchor: Anchor | null = null
   let screenAnchor: Anchor | null = null
   const positions = new Map<string, Anchor>()
@@ -195,6 +198,7 @@ export function createPointer(config: ClientConfig, actions: HostActions) {
     throw new DOMException(message, name)
   }
   async function request(this: Element, options?: PointerLockOptions): Promise<void> {
+    if (pausedTarget) throw new DOMException('Mouse capture paused by user', 'NotAllowedError')
     if (panelOpen) return fail('Client settings are open', 'NotAllowedError')
     if (!enabled || !actions.nativePointer || nativeElement()) return nativeRequest.call(this, options)
     if (current === this) return
@@ -238,10 +242,32 @@ export function createPointer(config: ClientConfig, actions: HostActions) {
     if (this === document && (pending || current)) reset(true, !panelOpen)
     else nativeExit.call(this)
   }
+  function pause() {
+    const target = current ?? pending ?? nativeElement()
+    if (!target || panelOpen) return false
+    pausedTarget = target
+    reset(true)
+    if (nativeElement()) nativeExit.call(document)
+    return true
+  }
+  async function resume() {
+    const target = pausedTarget
+    pausedTarget = null
+    if (!target?.isConnected || panelOpen || !document.hasFocus()) return false
+    relockTarget = target
+    try {
+      await request.call(target)
+      return true
+    } catch {
+      return false
+    } finally {
+      relockTarget = null
+    }
+  }
+  Object.defineProperty(Element.prototype, 'requestPointerLock', { configurable: true, writable: true, value: request })
   if (actions.nativePointer) {
     // Register at document start, before the game's own window capture listeners.
     for (const type of moveEvents) window.addEventListener(type, verifyTarget, { capture: true, passive: false })
-    Object.defineProperty(Element.prototype, 'requestPointerLock', { configurable: true, writable: true, value: request })
     Object.defineProperty(Document.prototype, 'exitPointerLock', { configurable: true, writable: true, value: exit })
     Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => current ?? nativeElement() })
     window.addEventListener('blur', () => reset(true))
@@ -249,6 +275,8 @@ export function createPointer(config: ClientConfig, actions: HostActions) {
     document.addEventListener('visibilitychange', () => { if (document.hidden) reset(true) })
   }
   return {
+    pause, resume,
+    paused: () => !!pausedTarget,
     panelVisibility(open: boolean) {
       panelOpen = open
       if (open) {
@@ -262,6 +290,7 @@ export function createPointer(config: ClientConfig, actions: HostActions) {
     },
     released() { reset(false) },
     release() {
+      pausedTarget = null
       relockTarget = null
       if (current || pending) reset(true)
       else if (nativeElement()) nativeExit.call(document)

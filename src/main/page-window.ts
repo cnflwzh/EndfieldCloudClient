@@ -65,8 +65,7 @@ export function createPageWindow(options: BrowserWindowConstructorOptions & { we
   }
   function bindBar(contents: WebContents) {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    // Links in the bundled, script-free toolbar are local actions only. Never
-    // navigate this surface or accept window commands from the game document.
+    // Only the bundled toolbar may issue commands. Never navigate this surface.
     contents.on('will-navigate', event => {
       event.preventDefault()
       if (!custom || !event.isMainFrame || contents.getURL() !== barUrl ||
@@ -81,7 +80,19 @@ export function createPageWindow(options: BrowserWindowConstructorOptions & { we
       } else if (name === 'full') action?.('fullscreen')
       else if (name === 'panel' || name === 'mute' || name === 'mini' || name === 'shot' || name === 'pin') action?.(name)
     })
-    contents.on('dom-ready', () => { ready.add(contents); refresh(contents) })
+    contents.on('dom-ready', () => {
+      if (contents.getURL() !== barUrl) return
+      // Alt-click on a link starts Chromium's download path before will-navigate.
+      // Dispatch a plain navigation from a button, independent of modifier keys.
+      if (custom) void contents.executeJavaScript(`
+        document.addEventListener('click', event => {
+          const button = event.target.closest('button[data-action]')
+          if (event.isTrusted && button) location.assign('?action=' + button.dataset.action)
+        })
+      `).catch(() => {})
+      ready.add(contents)
+      refresh(contents)
+    })
     contents.on('before-input-event', (event, input) => {
       if (contents !== toolbar) {
         // Use the same host shortcut handler when the floating address has focus.
